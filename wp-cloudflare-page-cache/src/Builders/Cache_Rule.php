@@ -94,7 +94,7 @@ class Cache_Rule {
 	 * @return string Cache rule expression.
 	 */
 	public function build() {
-		array_unshift( $this->rule_parts, $this->get_host_wildcard() );
+		array_unshift( $this->rule_parts, self::get_host_wildcard() );
 
 		$expression = implode( ' and ', $this->rule_parts );
 
@@ -110,7 +110,7 @@ class Cache_Rule {
 	 *
 	 * @return string
 	 */
-	private function get_host_wildcard() {
+	public static function get_host_wildcard(): string {
 		$home_url = Helpers::home_url();
 		$parts    = parse_url( $home_url );
 		$host     = ! empty( $parts['host'] ) ? $parts['host'] : preg_replace( '#^(https?://)?#', '', $home_url );

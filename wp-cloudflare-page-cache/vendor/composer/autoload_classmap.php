@@ -13,6 +13,7 @@ return array(
     'SPC\\Loader' => $baseDir . '/src/Loader.php',
     'SPC\\Models\\Asset_Rules' => $baseDir . '/src/Models/Asset_Rules.php',
     'SPC\\Modules\\Abilities' => $baseDir . '/src/Modules/Abilities.php',
+    'SPC\\Modules\\Action_Scheduler_Guard' => $baseDir . '/src/Modules/Action_Scheduler_Guard.php',
     'SPC\\Modules\\Admin' => $baseDir . '/src/Modules/Admin.php',
     'SPC\\Modules\\Assets_Manager' => $baseDir . '/src/Modules/Assets_Manager.php',
     'SPC\\Modules\\Cache_Buster' => $baseDir . '/src/Modules/Cache_Buster.php',

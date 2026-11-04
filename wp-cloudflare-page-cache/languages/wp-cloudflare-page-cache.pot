@@ -15,27 +15,31 @@ msgstr ""
 "X-Domain: wp-cloudflare-page-cache\n"
 
 #. Plugin Name of the plugin
-#: wp-cloudflare-super-page-cache-pro.php
-msgid "Super Page Cache Pro"
+#: wp-cloudflare-super-page-cache.php
+#: src/Modules/Abilities.php:86
+#: src/Modules/Admin.php:477
+#: src/Modules/Dashboard.php:143
+#: src/Modules/Page_Settings_Metabox.php:69
+msgid "Super Page Cache"
 msgstr ""
 
 #. Plugin URI of the plugin
-#: wp-cloudflare-super-page-cache-pro.php
+#: wp-cloudflare-super-page-cache.php
 msgid "https://wordpress.org/plugins/wp-cloudflare-page-cache/"
 msgstr ""
 
 #. Description of the plugin
-#: wp-cloudflare-super-page-cache-pro.php
+#: wp-cloudflare-super-page-cache.php
 msgid "A WordPress performance plugin that lets you get Edge Caching enabled on a Cloudflare free plan."
 msgstr ""
 
 #. Author of the plugin
-#: wp-cloudflare-super-page-cache-pro.php
+#: wp-cloudflare-super-page-cache.php
 msgid "Themeisle"
 msgstr ""
 
 #. Author URI of the plugin
-#: wp-cloudflare-super-page-cache-pro.php
+#: wp-cloudflare-super-page-cache.php
 msgid "https://themeisle.com"
 msgstr ""
 
@@ -112,7 +116,7 @@ msgstr ""
 
 #: libs/wpcli/class-base.php:324
 #: src/Modules/WP_CLI.php:543
-#: src/Services/Cloudflare_Rule.php:471
+#: src/Services/Cloudflare_Rule.php:502
 #: src/Utils/Cache_Tester.php:83
 msgid "Connection error: "
 msgstr ""
@@ -193,13 +197,6 @@ msgstr ""
 msgid "Undefined error"
 msgstr ""
 
-#: src/Modules/Abilities.php:86
-#: src/Modules/Admin.php:477
-#: src/Modules/Dashboard.php:143
-#: src/Modules/Page_Settings_Metabox.php:69
-msgid "Super Page Cache"
-msgstr ""
-
 #: src/Modules/Abilities.php:87
 msgid "Page cache policy, purging, testing and preloading."
 msgstr ""
@@ -221,7 +218,7 @@ msgid "Updates page cache policy fields (enabled state, TTLs in seconds, exclude
 msgstr ""
 
 #: src/Modules/Abilities.php:172
-#: src/Modules/Admin.php:537
+#: src/Modules/Admin.php:558
 msgid "Purge Cache"
 msgstr ""
 
@@ -298,6 +295,7 @@ msgstr ""
 
 #: src/Modules/Abilities.php:699
 #: src/Modules/Abilities.php:948
+#: src/Modules/Cache_Controller.php:843
 msgid "None of the provided targets could be resolved to a URL of this site."
 msgstr ""
 
@@ -577,11 +575,11 @@ msgstr ""
 
 #: src/Modules/Cache_Controller.php:783
 #: src/Modules/Cache_Controller.php:805
-#: src/Modules/Cache_Controller.php:839
+#: src/Modules/Cache_Controller.php:858
 msgid "Cache purged. The change may take up to 30 seconds to fully propagate."
 msgstr ""
 
-#: src/Modules/Cache_Controller.php:833
+#: src/Modules/Cache_Controller.php:850
 msgid "An error occurred while cleaning the cache. Please check log file for further details."
 msgstr ""
 
@@ -642,34 +640,28 @@ msgstr ""
 msgid "Install Robin Image Optimizer"
 msgstr ""
 
-#: src/Modules/Database_Optimization.php:61
+#: src/Modules/Database_Optimization.php:67
 msgid "Never"
 msgstr ""
 
-#: src/Modules/Database_Optimization.php:62
+#: src/Modules/Database_Optimization.php:68
 msgid "Daily"
 msgstr ""
 
-#: src/Modules/Database_Optimization.php:63
+#: src/Modules/Database_Optimization.php:69
 msgid "Weekly"
 msgstr ""
 
-#: src/Modules/Database_Optimization.php:64
+#: src/Modules/Database_Optimization.php:70
 msgid "Monthly"
 msgstr ""
 
-#: src/Modules/Database_Optimization.php:336
+#: src/Modules/Database_Optimization.php:379
 msgid "Database optimized successfully"
 msgstr ""
 
-#. translators: %s is error.
-#: src/Modules/Database_Optimization.php:340
-#, php-format
-msgid "An error occurred while optimizing the database. Error: %s"
-msgstr ""
-
 #. translators: %d is number of removed post revisions.
-#: src/Modules/Database_Optimization.php:371
+#: src/Modules/Database_Optimization.php:407
 #, php-format
 msgid "%d post revision removed."
 msgid_plural "%d post revisions removed."
@@ -677,87 +669,87 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s is error.
-#: src/Modules/Database_Optimization.php:377
+#: src/Modules/Database_Optimization.php:415
 #, php-format
 msgid "An error occurred while removing post revisions. Error: %s"
 msgstr ""
 
 #. translators: %d is number of removed auto draft posts.
-#: src/Modules/Database_Optimization.php:408
+#: src/Modules/Database_Optimization.php:447
 #, php-format
 msgid "%d auto-draft posts removed."
 msgstr ""
 
 #. translators: %s is error.
-#: src/Modules/Database_Optimization.php:414
+#: src/Modules/Database_Optimization.php:455
 #, php-format
 msgid "An error occurred while removing auto-draft posts. Error: %s"
 msgstr ""
 
 #. translators: %d is number of removed trashed posts.
-#: src/Modules/Database_Optimization.php:445
+#: src/Modules/Database_Optimization.php:487
 #, php-format
 msgid "%d trashed posts removed."
 msgstr ""
 
 #. translators: %s is error.
-#: src/Modules/Database_Optimization.php:451
+#: src/Modules/Database_Optimization.php:495
 #, php-format
 msgid "An error occurred while removing trashed posts. Error: %s"
 msgstr ""
 
 #. translators: %d is number of removed spam comments.
-#: src/Modules/Database_Optimization.php:482
+#: src/Modules/Database_Optimization.php:527
 #, php-format
 msgid "%d spam comments removed."
 msgstr ""
 
 #. translators: %s is error.
-#: src/Modules/Database_Optimization.php:488
+#: src/Modules/Database_Optimization.php:535
 #, php-format
 msgid "An error occurred while removing spam comments. Error: %s"
 msgstr ""
 
 #. translators: %d is number of removed trashed comments.
-#: src/Modules/Database_Optimization.php:519
+#: src/Modules/Database_Optimization.php:567
 #, php-format
 msgid "%d trashed comments removed."
 msgstr ""
 
 #. translators: %s is error.
-#: src/Modules/Database_Optimization.php:525
+#: src/Modules/Database_Optimization.php:575
 #, php-format
 msgid "An error occurred while removing trashed comments. Error: %s"
 msgstr ""
 
 #. translators: %d is number of removed transients.
-#: src/Modules/Database_Optimization.php:568
+#: src/Modules/Database_Optimization.php:621
 #, php-format
 msgid "%d transients removed."
 msgstr ""
 
 #. translators: %s is error.
-#: src/Modules/Database_Optimization.php:574
+#: src/Modules/Database_Optimization.php:629
 #, php-format
 msgid "An error occurred while removing transients. Error: %s"
 msgstr ""
 
+#. translators: %s is error.
+#: src/Modules/Database_Optimization.php:664
+#, php-format
+msgid "An error occurred while optimizing the table. Error: %s"
+msgstr ""
+
 #. translators: %d is the number of optimized database tables.
-#: src/Modules/Database_Optimization.php:611
+#: src/Modules/Database_Optimization.php:673
 #, php-format
 msgid "%d database table optimized."
 msgid_plural "%d database tables optimized."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Modules/Database_Optimization.php:615
+#: src/Modules/Database_Optimization.php:678
 msgid "No database tables are eligible for optimization."
-msgstr ""
-
-#. translators: %s is error.
-#: src/Modules/Database_Optimization.php:620
-#, php-format
-msgid "An error occurred while optimizing the table. Error: %s"
 msgstr ""
 
 #: src/Modules/Page_Settings_Metabox.php:122
@@ -805,7 +797,7 @@ msgid "Global cache settings bypass the posts page."
 msgstr ""
 
 #. translators: %1$s is the name of the sitemap, %2$s is the error message
-#: src/Modules/Preloader_Process.php:259
+#: src/Modules/Preloader_Process.php:282
 #, php-format
 msgid "Connection error while retrieving the sitemap %1$s: %2$s"
 msgstr ""
@@ -938,64 +930,64 @@ msgstr ""
 msgid "Successfully connected to Cloudflare."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1476
+#: src/Modules/Rest_Server.php:1480
 msgid "An error occurred while optimizing the database:"
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1498
+#: src/Modules/Rest_Server.php:1502
 msgid "An error occurred while fetching database optimization counts:"
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1553
+#: src/Modules/Rest_Server.php:1557
 msgid "Failed to repair the Cloudflare rule."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1558
+#: src/Modules/Rest_Server.php:1562
 msgid "Cloudflare rule repaired successfully."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1579
+#: src/Modules/Rest_Server.php:1583
 msgid "Failed to dismiss notice."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1582
+#: src/Modules/Rest_Server.php:1586
 msgid "Notice dismissed successfully."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1604
-#: src/Modules/Rest_Server.php:1619
+#: src/Modules/Rest_Server.php:1608
+#: src/Modules/Rest_Server.php:1623
 msgid "No changes to save."
 msgstr ""
 
 #. translators: %d is the number of assets with saved rules.
-#: src/Modules/Rest_Server.php:1624
+#: src/Modules/Rest_Server.php:1628
 #, php-format
 msgid "Saved rules for %d assets."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1627
+#: src/Modules/Rest_Server.php:1631
 msgid "Saved rules for one asset."
 msgstr ""
 
 #. translators: %s: comma-separated settings keys.
-#: src/Modules/Rest_Server.php:1731
+#: src/Modules/Rest_Server.php:1735
 #, php-format
 msgid "These settings are managed by wp-config.php and cannot be changed here: %s"
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1745
+#: src/Modules/Rest_Server.php:1749
 msgid "Settings updated successfully."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1748
+#: src/Modules/Rest_Server.php:1752
 msgid "Settings updated successfully. Some wp-config.php managed settings were skipped."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1760
+#: src/Modules/Rest_Server.php:1764
 msgid "Settings imported successfully."
 msgstr ""
 
-#: src/Modules/Rest_Server.php:1763
+#: src/Modules/Rest_Server.php:1767
 msgid "Settings imported successfully. Some wp-config.php managed settings were skipped."
 msgstr ""
 
@@ -1029,8 +1021,8 @@ msgid "Unable to find Browser Cache TTL settings."
 msgstr ""
 
 #: src/Services/Cloudflare_Client.php:227
-#: src/Services/Cloudflare_Rule.php:162
-#: src/Services/Cloudflare_Rule.php:197
+#: src/Services/Cloudflare_Rule.php:163
+#: src/Services/Cloudflare_Rule.php:198
 msgid "No zone ID is available to use."
 msgstr ""
 
@@ -1057,7 +1049,7 @@ msgstr ""
 msgid "Could not check token permissions. Invalid response from Cloudflare."
 msgstr ""
 
-#: src/Services/Cloudflare_Rule.php:484
+#: src/Services/Cloudflare_Rule.php:515
 msgid "Invalid response data"
 msgstr ""
 

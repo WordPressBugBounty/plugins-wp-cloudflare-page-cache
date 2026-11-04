@@ -480,7 +480,7 @@ class Admin implements Module_Interface {
 			);
 
 			if ( Settings_Store::get_instance()->get( Constants::SETTING_CF_CACHE_ENABLED ) ) {
-				global $post;
+				$purge_single_href = $this->get_purge_single_href();
 
 				$admin_bar->add_menu(
 					[
@@ -503,14 +503,14 @@ class Admin implements Module_Interface {
 					);
 				}
 
-				if ( is_object( $post ) ) {
+				if ( $purge_single_href !== null ) {
 
 					$admin_bar->add_menu(
 						[
 							'id'     => 'wp-cloudflare-super-page-cache-toolbar-purge-single',
 							'parent' => 'wp-cloudflare-super-page-cache-toolbar-container',
 							'title'  => __( 'Purge cache for this page only', 'wp-cloudflare-page-cache' ),
-							'href'   => "#{$post->ID}",
+							'href'   => $purge_single_href,
 						]
 					);
 				}
@@ -526,6 +526,27 @@ class Admin implements Module_Interface {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Get the target of "Purge cache for this page only": the viewed URL, plus `#<post ID>` on a single view so the post's related pages are purged too.
+	 * In the admin, only `#<post ID>`.
+	 */
+	private function get_purge_single_href(): ?string {
+		global $post;
+
+		if ( is_admin() ) {
+			return is_object( $post ) ? "#{$post->ID}" : null;
+		}
+
+		$home = wp_parse_url( home_url() );
+		$port = isset( $home['port'] ) ? ":{$home['port']}" : '';
+
+		// The raw request URI, since the disk cache keys a query ending in `/` by its exact text.
+		$url = Helpers::remove_cache_buster( "{$home['scheme']}://{$home['host']}{$port}" . wp_unslash( $_SERVER['REQUEST_URI'] ) );
+
+		// The viewed URL can differ from the permalink (later pages, query strings, octet case), so both are purged.
+		return is_singular() ? $url . '#' . get_queried_object_id() : $url;
 	}
 
 	/**

@@ -268,7 +268,10 @@ html body[data-scroll-locked] {
   #spc-dashboard .ti-ai-notice .notice-dismiss:before {
     color: inherit !important;
   }
-  /* The dark class sits on the page wrapper inside #spc-dashboard. */
+  /* The dark class sits on the page wrapper inside #spc-dashboard. The SDK paints the notice white, under light text. */
+  #spc-dashboard .dark .ti-ai-notice {
+    background: transparent !important;
+  }
   #spc-dashboard .dark .ti-ai-notice,
   #spc-dashboard .dark .ti-ai-notice p,
   #spc-dashboard .dark .ti-ai-notice .notice-dismiss:before {

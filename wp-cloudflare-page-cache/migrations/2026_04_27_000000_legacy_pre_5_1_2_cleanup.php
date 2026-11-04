@@ -18,6 +18,24 @@ return new class extends \ThemeisleSDK\Modules\Abstract_Migration {
 		$previous = (string) get_option( 'swcfpc_previous_version', '' );
 		$store    = Settings_Store::get_instance();
 
+		// Runs first: every later step saves through the store, which loaded the still-wrapped value.
+		if ( version_compare( $previous, '4.5.6', '<' ) ) {
+			Logger::log( 'migration::legacy', 'Removing double serialization for swcfpc_config and swcfpc_fc_ttl_registry.' );
+
+			$serialized_config = get_option( 'swcfpc_config', false );
+
+			if ( is_string( $serialized_config ) && is_serialized( $serialized_config ) ) {
+				update_option( 'swcfpc_config', maybe_unserialize( $serialized_config ) );
+				$store->refresh();
+			}
+
+			$serialized_ttl = get_option( 'swcfpc_fc_ttl_registry', false );
+
+			if ( is_string( $serialized_ttl ) && is_serialized( $serialized_ttl ) ) {
+				update_option( 'swcfpc_fc_ttl_registry', serialize( maybe_unserialize( $serialized_ttl ) ) );
+			}
+		}
+
 		if ( version_compare( $previous, '4.5', '<' ) ) {
 			Logger::log( 'migration::legacy', 'Applying 4.5 defaults and excluded URLs.' );
 
@@ -39,22 +57,6 @@ return new class extends \ThemeisleSDK\Modules\Abstract_Migration {
 			}
 
 			$store->save();
-		}
-
-		if ( version_compare( $previous, '4.5.6', '<' ) ) {
-			Logger::log( 'migration::legacy', 'Removing double serialization for swcfpc_config and swcfpc_fc_ttl_registry.' );
-
-			$serialized_config = get_option( 'swcfpc_config', false );
-
-			if ( is_string( $serialized_config ) && is_serialized( $serialized_config ) ) {
-				update_option( 'swcfpc_config', maybe_unserialize( $serialized_config ) );
-			}
-
-			$serialized_ttl = get_option( 'swcfpc_fc_ttl_registry', false );
-
-			if ( is_string( $serialized_ttl ) && is_serialized( $serialized_ttl ) ) {
-				update_option( 'swcfpc_fc_ttl_registry', serialize( maybe_unserialize( $serialized_ttl ) ) );
-			}
 		}
 
 		if ( version_compare( $previous, '4.6.1', '<' ) ) {

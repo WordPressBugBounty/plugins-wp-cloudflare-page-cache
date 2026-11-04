@@ -38,6 +38,7 @@ class ComposerStaticInit2630a01fe967e7d9c986d3b3457f32ba
         'SPC\\Loader' => __DIR__ . '/../..' . '/src/Loader.php',
         'SPC\\Models\\Asset_Rules' => __DIR__ . '/../..' . '/src/Models/Asset_Rules.php',
         'SPC\\Modules\\Abilities' => __DIR__ . '/../..' . '/src/Modules/Abilities.php',
+        'SPC\\Modules\\Action_Scheduler_Guard' => __DIR__ . '/../..' . '/src/Modules/Action_Scheduler_Guard.php',
         'SPC\\Modules\\Admin' => __DIR__ . '/../..' . '/src/Modules/Admin.php',
         'SPC\\Modules\\Assets_Manager' => __DIR__ . '/../..' . '/src/Modules/Assets_Manager.php',
         'SPC\\Modules\\Cache_Buster' => __DIR__ . '/../..' . '/src/Modules/Cache_Buster.php',

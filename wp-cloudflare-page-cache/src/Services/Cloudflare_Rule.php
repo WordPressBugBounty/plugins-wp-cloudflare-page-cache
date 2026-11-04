@@ -2,6 +2,7 @@
 
 namespace SPC\Services;
 
+use SPC\Builders\Cache_Rule;
 use SPC\Constants;
 use SPC\Utils\Helpers;
 use SPC\Utils\Logger;
@@ -215,9 +216,9 @@ abstract class Cloudflare_Rule {
 	}
 
 	/**
-	 * Get the rule as array.
+	 * Get this site's rule from the live ruleset, preferring the one with the stored rule ID.
 	 *
-	 * @return array
+	 * @return array<string, mixed>
 	 */
 	public function get_rule() {
 		if ( ! Settings_Store::get_instance()->is_cloudflare_connected() ) {
@@ -230,27 +231,36 @@ abstract class Cloudflare_Rule {
 			return [];
 		}
 
+		$site_rule = [];
+
 		foreach ( $ruleset['rules'] as $rule ) {
-			if ( $this->is_spc_rule( $rule ) ) {
+			if ( ! $this->is_spc_rule( $rule ) ) {
+				continue;
+			}
+
+			if ( isset( $rule['id'] ) && $rule['id'] === $this->rule_id ) {
 				return $rule;
+			}
+
+			if ( empty( $site_rule ) ) {
+				$site_rule = $rule;
 			}
 		}
 
-		return [];
+		return $site_rule;
 	}
 
 	/**
-	 * Get the rule ID.
+	 * Get the ID of this site's rule in the live ruleset.
+	 *
+	 * The stored ID alone is not trusted: a cloned database or a changed home URL leaves it
+	 * pointing at another site's rule in the same zone.
 	 *
 	 * @return string
 	 */
 	public function get_rule_id() {
 		if ( ! Settings_Store::get_instance()->is_cloudflare_connected() ) {
 			return '';
-		}
-
-		if ( ! empty( $this->rule_id ) ) {
-			return $this->rule_id;
 		}
 
 		$rule = $this->get_rule();
@@ -276,7 +286,15 @@ abstract class Cloudflare_Rule {
 			return '';
 		}
 
-		$url                    = sprintf( 'https://api.cloudflare.com/client/v4/zones/%s/rulesets/%s/rules/%s', Settings_Store::get_instance()->get_cloudflare_zone_id(), $this->get_ruleset_id(), $this->get_rule_id() );
+		$rule_id = $this->get_rule_id();
+
+		if ( empty( $rule_id ) ) {
+			$this->log( 'update_rule', 'Could NOT update rule. No rule for this site.' );
+
+			return '';
+		}
+
+		$url                    = sprintf( 'https://api.cloudflare.com/client/v4/zones/%s/rulesets/%s/rules/%s', Settings_Store::get_instance()->get_cloudflare_zone_id(), $this->get_ruleset_id(), $rule_id );
 		$request_args           = $this->get_api_auth_args();
 		$request_args['method'] = 'PATCH';
 		$request_args['body']   = wp_json_encode( $this->get_rule_args() );
@@ -307,15 +325,19 @@ abstract class Cloudflare_Rule {
 	 * @see https://developers.cloudflare.com/api/operations/createZoneRulesetRule
 	 */
 	public function create_rule( &$error = '' ) {
-		if ( $this->get_rule_id() ) {
-			$rule = $this->get_rule();
-
-			if ( isset( $rule['id'] ) ) {
-				return $rule['id'];
-			}
+		// Without the live ruleset there is no telling whether this site already has a rule.
+		if ( ! isset( $this->get_ruleset( $error )['id'] ) ) {
+			return '';
 		}
 
-		$zone_id = Settings_Store::get_instance()->get_cloudflare_zone_id();
+		$existing_rule_id = $this->get_rule_id();
+
+		if ( ! empty( $existing_rule_id ) ) {
+			return $existing_rule_id;
+		}
+
+		$zone_id       = Settings_Store::get_instance()->get_cloudflare_zone_id();
+		$this->rule_id = '';
 
 		$url                  = sprintf( 'https://api.cloudflare.com/client/v4/zones/%s/rulesets/%s/rules', $zone_id, $this->get_ruleset_id() );
 		$request_args         = $this->get_api_auth_args();
@@ -366,13 +388,22 @@ abstract class Cloudflare_Rule {
 			return false;
 		}
 
-		$rule    = $this->get_rule_id();
-		$ruleset = $this->get_ruleset_id();
+		$ruleset = $this->get_ruleset_id( $error );
 
-		if ( empty( $rule ) || empty( $ruleset ) ) {
-			$this->log( 'delete_cache_rule', 'Could NOT delete rule. No ruleset or rule defined.' );
+		if ( empty( $ruleset ) || ! isset( $this->get_ruleset( $error )['id'] ) ) {
+			$this->log( 'delete_cache_rule', 'Could NOT delete rule. No ruleset defined.' );
 
 			return false;
+		}
+
+		$rule = $this->get_rule_id();
+
+		// Never delete by the stored ID alone, it may belong to another site in the zone.
+		if ( empty( $rule ) ) {
+			$this->log( 'delete_cache_rule', 'No rule for this site to delete.' );
+			$this->rule_id = '';
+
+			return true;
 		}
 
 		$url            = sprintf( 'https://api.cloudflare.com/client/v4/zones/%s/rulesets/%s/rules/%s', Settings_Store::get_instance()->get_cloudflare_zone_id(), $ruleset, $rule );
@@ -535,24 +566,140 @@ abstract class Cloudflare_Rule {
 	/**
 	 * Check if the rule is a rule created by the plugin.
 	 *
-	 * We do this check by looking at the description of the rule.
+	 * We do this check by looking at the description of the rule: the URL after the description
+	 * prefix must be this site's home URL, so sibling paths, hosts and ports never match. The
+	 * hostnames the rule expression targets must also be ones this site's rule would target.
 	 *
-	 * @param array $rule The rule to check.
+	 * @param array<string, mixed> $rule The rule to check.
 	 *
 	 * @return bool
 	 */
 	protected function is_spc_rule( $rule ) {
-		if ( ! isset( $rule['description'] ) ) {
+		if ( ! isset( $rule['description'] ) || ! is_string( $rule['description'] ) ) {
 			return false;
 		}
 
-		foreach ( self::LEGACY_RULE_DESCRIPTIONS as $description ) {
-			if ( strpos( $rule['description'], $description ) !== false && strpos( $rule['description'], Helpers::get_home_url() ) !== false ) {
-				return true;
+		$home_url = $this->normalize_site_url( Helpers::get_home_url() );
+
+		foreach ( array_merge( [ self::RULE_DESCRIPTION . ' ' ], self::LEGACY_RULE_DESCRIPTIONS ) as $prefix ) {
+			if ( strpos( $rule['description'], $prefix ) === 0 ) {
+				return '' !== $home_url
+					&& $this->normalize_site_url( substr( $rule['description'], strlen( $prefix ) ) ) === $home_url
+					&& $this->targets_own_hosts( $rule );
 			}
 		}
 
-		return strpos( $rule['description'], $this->build_rule_description() ) !== false;
+		return false;
+	}
+
+	/**
+	 * Whether every hostname the rule expression targets is this site's rule host.
+	 *
+	 * A rule without hostname conditions targets no other host. A hostname condition that cannot
+	 * be read as a plain positive comparison may target any host, so it is never ours.
+	 *
+	 * @param array<string, mixed> $rule The rule to check.
+	 *
+	 * @return bool
+	 */
+	private function targets_own_hosts( array $rule ): bool {
+		$expression = isset( $rule['expression'] ) && is_string( $rule['expression'] ) ? $rule['expression'] : '';
+
+		if ( ! preg_match( '#\bhttp\.host\b#i', $expression ) ) {
+			return true;
+		}
+
+		$rule_hosts = $this->get_expression_hosts( $expression );
+
+		return ! empty( $rule_hosts ) && empty( array_diff( $rule_hosts, $this->get_expression_hosts( Cache_Rule::get_host_wildcard() ) ?? [] ) );
+	}
+
+	/**
+	 * Get the lowercase hosts compared against `http.host` in a rule expression with an exact
+	 * operator (`wildcard`, `strict wildcard`, `eq`, `==`, `in {…}`), since a hand-edited rule
+	 * may use any of them.
+	 *
+	 * String literals are swapped for numbered placeholders first, so text inside quoted values
+	 * (excluded URLs, cookies) is never read as a condition.
+	 *
+	 * @param string $expression The rule expression.
+	 *
+	 * @return list<string>|null Null when a `http.host` condition is negated, uses another operator
+	 *                           or a non-literal value, or the expression negates a group.
+	 */
+	private function get_expression_hosts( string $expression ): ?array {
+		$literals = [];
+		$code     = (string) preg_replace_callback(
+			'~\br(#*)".*?"\1|"(?:[^"\\\\]|\\\\.)*"~s',
+			static function ( array $literal ) use ( &$literals ): string {
+				$literals[] = $literal[0];
+
+				return '"' . ( count( $literals ) - 1 ) . '"';
+			},
+			$expression
+		);
+
+		// The plugin never negates a group or a hostname condition, so either means a hand-edited rule.
+		if ( preg_match( '~(?:\bnot\b|!)\s*(?:\(|http\.host\b)~i', $code ) ) {
+			return null;
+		}
+
+		$mentions = preg_match_all( '~\bhttp\.host\b~i', $code );
+		$matched  = preg_match_all( '~\bhttp\.host\s+(?:strict\s+)?(?:wildcard|eq|==|in)\s+(\{[^}]*\}|"\d+")~i', $code, $conditions );
+
+		if ( $matched !== $mentions ) {
+			return null;
+		}
+
+		preg_match_all( '~"(\d+)"~', implode( ' ', $conditions[1] ), $indexes );
+
+		return array_map(
+			function ( string $index ) use ( $literals ): string {
+				return $this->get_literal_host( $literals[ (int) $index ] );
+			},
+			$indexes[1]
+		);
+	}
+
+	/**
+	 * Get the lowercase host of a hostname string literal.
+	 *
+	 * Rules built before 5.3.2 put the port and path in the wildcard (`example.com:8080/blog*`),
+	 * so a value of that shape is cut to its host, keeping a bracketed IPv6 literal whole. Any
+	 * other `*` (`*.example.com`, `example.com*.other.com`) can match other hosts, so that value
+	 * is kept whole and never equals a host.
+	 *
+	 * @param string $literal A quoted (`"…"`) or raw (`r#"…"#`) string literal.
+	 *
+	 * @return string
+	 */
+	private function get_literal_host( string $literal ): string {
+		$value = preg_match( '~^r#*"(.*)"#*$~s', $literal, $raw ) ? $raw[1] : str_replace( [ '\\"', '\\\\' ], [ '"', '\\' ], substr( $literal, 1, -1 ) );
+
+		return strtolower( preg_match( '~^(\[[^\]]*\]|[^/:*]+)(?::\d+)?(?:/[^*]*)?\*?$~', $value, $parts ) ? $parts[1] : $value );
+	}
+
+	/**
+	 * Reduce a site URL to its lowercase host, port and path without a trailing slash.
+	 *
+	 * The scheme is dropped because the home URL scheme follows the request (`is_ssl()`) that built
+	 * the description.
+	 *
+	 * @param string $url The URL to normalize.
+	 *
+	 * @return string Empty when the URL has no host.
+	 */
+	private function normalize_site_url( string $url ): string {
+		$parts = wp_parse_url( trim( $url ) );
+
+		if ( empty( $parts['host'] ) ) {
+			return '';
+		}
+
+		$port = isset( $parts['port'] ) ? ':' . $parts['port'] : '';
+		$path = isset( $parts['path'] ) ? untrailingslashit( $parts['path'] ) : '';
+
+		return strtolower( $parts['host'] ) . $port . $path;
 	}
 
 	/**

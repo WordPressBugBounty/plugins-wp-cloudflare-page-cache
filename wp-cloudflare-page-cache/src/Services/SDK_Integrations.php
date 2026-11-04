@@ -67,7 +67,7 @@ class SDK_Integrations {
 		$status  = apply_filters( 'product_spc_license_status', false );
 
 		$is_pro     = 'valid' === $status;
-		$is_expired = 'expired' === $status || 'active-expired' === $status;
+		$is_expired = in_array( $status, array( 'expired', 'active_expired', 'active-expired' ), true );
 
 		if ( $is_pro ) {
 			// translators: %s is the discount percentage.

@@ -23,6 +23,8 @@ class Fallback_Cache implements Module_Interface {
 
 	private bool $fallback_cache = false;
 
+	private string $refresh_response_body = '';
+
 	public function init() {
 		$settings = Settings_Store::get_instance();
 
@@ -51,7 +53,7 @@ class Fallback_Cache implements Module_Interface {
 
 		if ( $fb_enabled && ! is_admin() && ! Helpers::is_login_page() && $fb_curl ) {
 			if ( $this->is_refresh_request() ) {
-				ob_start();
+				ob_start( [ $this, 'capture_refresh_response_body' ] );
 			}
 
 			add_action( 'shutdown', [ $this, 'shutdown_add_url_to_cache' ], PHP_INT_MAX );
@@ -450,7 +452,13 @@ class Fallback_Cache implements Module_Interface {
 		// absolute URI in multisite aware environment
 		if ( empty( $url ) ) {
 			$parts = parse_url( home_url() );
-			$url   = "{$parts['scheme']}://{$parts['host']}" . add_query_arg( null, null );
+
+			// A non-SSL fetch renders http:// asset URLs that HTTPS visitors would be served.
+			if ( 'https' !== $parts['scheme'] && Helpers::is_https_site() ) {
+				return;
+			}
+
+			$url = "{$parts['scheme']}://{$parts['host']}" . add_query_arg( null, null );
 		}
 
 		$response = wp_remote_get(
@@ -501,15 +509,48 @@ class Fallback_Cache implements Module_Interface {
 		}
 	}
 
-	private function store_current_response_body( string $cache_path, string $cache_key ): void {
-		$captured_response_body = ob_get_level() > 0 ? ob_get_clean() : '';
+	/**
+	 * Output buffer callback that keeps the final page of a refresh request.
+	 *
+	 * WordPress flushes every buffer on `shutdown` priority 1, before the refresh writer runs,
+	 * so the page has to be captured as it is flushed rather than read from the buffer later.
+	 *
+	 * @param string $buffer Output being flushed, after the handlers of nested buffers ran.
+	 * @param int    $phase  Bitmask of `PHP_OUTPUT_HANDLER_*` flags.
+	 *
+	 * @return string The output, unchanged.
+	 */
+	public function capture_refresh_response_body( string $buffer, int $phase ): string {
+		$this->refresh_response_body = ( $phase & PHP_OUTPUT_HANDLER_CLEAN ) ? '' : $this->refresh_response_body . $buffer;
 
-		if ( ! is_string( $captured_response_body ) || '' === $captured_response_body ) {
+		return $buffer;
+	}
+
+	/**
+	 * Flush down through the refresh capture buffer when core's shutdown flush has not closed it.
+	 */
+	private function flush_refresh_capture_buffer(): void {
+		$handler = self::class . '::capture_refresh_response_body';
+
+		while ( in_array( $handler, ob_list_handlers(), true ) ) {
+			if ( ! ob_end_flush() ) {
+				return;
+			}
+		}
+	}
+
+	private function store_current_response_body( string $cache_path, string $cache_key ): void {
+		$this->flush_refresh_capture_buffer();
+
+		$captured_response_body      = $this->refresh_response_body;
+		$this->refresh_response_body = '';
+
+		if ( '' === $captured_response_body ) {
 			$this->release_refresh_lock( $cache_key, $cache_path );
 			return;
 		}
 
-		if ( ! Helpers::is_cacheable_response_headers() ) {
+		if ( ! Helpers::is_cacheable_response_headers() || Helpers::is_non_ssl_render_of_https_site() ) {
 			$this->release_refresh_lock( $cache_key, $cache_path );
 			return;
 		}
@@ -609,33 +650,28 @@ class Fallback_Cache implements Module_Interface {
 
 		if ( ! is_null( $url ) ) {
 
-			$parts = parse_url( strtolower( $url ) );
+			$parts = parse_url( $url );
 
 			if ( ! $parts ) {
 				return false;
 			}
 
-			$current_uri = isset( $parts['path'] ) ? $parts['path'] : '/';
-
-			if ( isset( $parts['query'] ) ) {
-				$current_uri .= "?{$parts['query']}";
-			}
-
-			if ( $current_uri == '/' ) {
-				$current_uri = isset( $parts['host'] ) ? $parts['host'] : '';
-			}
+			// Rebuilt as a request URI so a URL and its request get the same key.
+			$current_uri = ( $parts['path'] ?? '/' ) . ( isset( $parts['query'] ) ? "?{$parts['query']}" : '' );
+			$host        = strtolower( $parts['host'] ?? '' ) . ( isset( $parts['port'] ) ? ":{$parts['port']}" : '' );
 		} else {
 			$current_uri = $_SERVER['REQUEST_URI'];
+			$host        = $_SERVER['HTTP_HOST'];
+		}
 
-			if ( $current_uri == '/' ) {
-				$current_uri = $_SERVER['HTTP_HOST'];
-			}
+		if ( $current_uri == '/' ) {
+			$current_uri = $host;
+		}
 
-			$current_uri = ltrim( $current_uri, '/' );
+		$current_uri = ltrim( $current_uri, '/' );
 
-			if ( strpos( $current_uri, '?' ) === 0 ) {
-				$current_uri = $_SERVER['HTTP_HOST'] . $current_uri;
-			}
+		if ( strpos( $current_uri, '?' ) === 0 ) {
+			$current_uri = $host . $current_uri;
 		}
 
 		$cache_key = str_replace( $replacements, '_', $this->fallback_cache_remove_url_parameters( $current_uri ) );
@@ -840,6 +876,13 @@ class Fallback_Cache implements Module_Interface {
 			return false;
 		}
 
+		// Runs before `parse_request`, so `REST_REQUEST` is not defined for query-style REST calls yet.
+		if ( isset( $_GET['rest_route'] ) ) {
+			Helpers::bypass_reason_header( 'API Request' );
+
+			return false;
+		}
+
 		if ( $this->is_refresh_request() ) {
 			return false;
 		}
@@ -847,45 +890,56 @@ class Fallback_Cache implements Module_Interface {
 		$entry_state = $this->fallback_cache_get_entry_state( $cache_key, $cache_path );
 
 		if ( self::ENTRY_STATE_FRESH === $entry_state || self::ENTRY_STATE_STALE === $entry_state ) {
-
-			$settings       = Settings_Store::get_instance();
-			$stored_headers = $this->fallback_cache_get_stored_headers( $cache_path, $cache_key );
-
-			if ( $settings->get( Constants::SETTING_STRIP_RESPONSE_COOKIES, 0 ) > 0 ) {
-				header_remove( 'Set-Cookie' );
-			}
-
-			header_remove( 'Pragma' );
-			header_remove( 'Expires' );
-			header_remove( 'Cache-Control' );
-			header_remove( 'X-WP-CF-Super-Cache-Disabled-Reason' );
-			header( 'Cache-Control: ' . $settings->get_cache_control_value() );
-			header( 'X-WP-SPC-Disk-Cache: ' . ( self::ENTRY_STATE_FRESH === $entry_state ? 'HIT' : strtoupper( $entry_state ) ) );
-			header( 'X-WP-CF-Super-Cache-Active: 1' );
-			header( 'X-WP-CF-Super-Cache-Cache-Control: ' . $settings->get_cache_control_value() );
-
-			if ( $stored_headers ) {
-
-				foreach ( $stored_headers as $single_header ) {
-					header( $single_header, false );
-				}
-			}
-
-			if ( self::ENTRY_STATE_STALE === $entry_state ) {
-				add_action(
-					'shutdown',
-					function () use ( $cache_key, $cache_path ) {
-						$this->shutdown_trigger_async_refresh( $cache_key, $cache_path );
-					},
-					PHP_INT_MAX - 1
-				);
-			}
-
-			die( file_get_contents( $cache_path . $cache_key ) );
-
+			$this->serve_cached_entry( $cache_path, $cache_key, $entry_state );
 		}
 
 		return false;
+	}
+
+	/**
+	 * Send a fresh or stale disk cache entry and end the request.
+	 *
+	 * @param string $cache_path Fallback cache directory.
+	 * @param string $cache_key Cache file name.
+	 * @param self::ENTRY_STATE_FRESH|self::ENTRY_STATE_STALE $entry_state Cache entry state.
+	 *
+	 * @return never
+	 */
+	private function serve_cached_entry( string $cache_path, string $cache_key, string $entry_state ) {
+		$settings       = Settings_Store::get_instance();
+		$stored_headers = $this->fallback_cache_get_stored_headers( $cache_path, $cache_key );
+
+		if ( $settings->get( Constants::SETTING_STRIP_RESPONSE_COOKIES, 0 ) > 0 ) {
+			header_remove( 'Set-Cookie' );
+		}
+
+		header_remove( 'Pragma' );
+		header_remove( 'Expires' );
+		header_remove( 'Cache-Control' );
+		header_remove( 'X-WP-CF-Super-Cache-Disabled-Reason' );
+		header( 'Cache-Control: ' . $settings->get_cache_control_value() );
+		header( 'X-WP-SPC-Disk-Cache: ' . ( self::ENTRY_STATE_FRESH === $entry_state ? 'HIT' : strtoupper( $entry_state ) ) );
+		header( 'X-WP-CF-Super-Cache-Active: 1' );
+		header( 'X-WP-CF-Super-Cache-Cache-Control: ' . $settings->get_cache_control_value() );
+
+		if ( $stored_headers ) {
+
+			foreach ( $stored_headers as $single_header ) {
+				header( $single_header, false );
+			}
+		}
+
+		if ( self::ENTRY_STATE_STALE === $entry_state ) {
+			add_action(
+				'shutdown',
+				function () use ( $cache_key, $cache_path ) {
+					$this->shutdown_trigger_async_refresh( $cache_key, $cache_path );
+				},
+				PHP_INT_MAX - 1
+			);
+		}
+
+		die( file_get_contents( $cache_path . $cache_key ) );
 	}
 
 	/**

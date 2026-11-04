@@ -393,8 +393,9 @@ class Cloudflare_Integration {
 	 * @return void
 	 */
 	public function update_cache_rule_if_diff( &$error = '' ) {
-		if ( ! $this->is_enabled() || ! $this->has_cache_rule() ) {
-			Logger::log( 'cloudflare::update_cache_rule_if_diff', 'Cloudflare API is not enabled or cache rule is not set. Enabled: ' . $this->is_enabled() . ' Rule set: ' . $this->has_cache_rule() );
+		// Stale rule IDs survive a failed delete, so the setting decides whether a rule may exist.
+		if ( ! $this->is_enabled() || ! $this->has_cache_rule() || ! $this->settings->get( Constants::ENABLE_CACHE_RULE ) ) {
+			Logger::log( 'cloudflare::update_cache_rule_if_diff', 'Cloudflare API is not enabled or cache rule is not set. Enabled: ' . $this->is_enabled() . ' Rule set: ' . $this->has_cache_rule() . ' Rule enabled: ' . $this->settings->get( Constants::ENABLE_CACHE_RULE ) );
 
 			return;
 		}
@@ -407,7 +408,18 @@ class Cloudflare_Integration {
 
 		Logger::log( 'cloudflare::update_cache_rule_if_diff', 'Existing rule: ' . print_r( $existing_rule, true ) );
 
+		// A stored rule that names another host is left alone, so this site gets a rule of its own.
 		if ( ! isset( $existing_rule['expression'] ) ) {
+			if ( empty( $this->create_cache_rule( $error ) ) ) {
+				Logger::log( 'cloudflare::update_cache_rule_if_diff', 'Failed to create cache rule.' );
+
+				update_option( Constants::KEY_RULE_UPDATE_FAILED, true );
+
+				return;
+			}
+
+			$this->purge_cache( $error );
+
 			return;
 		}
 

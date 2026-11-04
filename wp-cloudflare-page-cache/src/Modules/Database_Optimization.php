@@ -19,6 +19,12 @@ class Database_Optimization implements Module_Interface {
 	const MONTHLY          = 'monthly';
 	const COUNTS_CACHE_KEY = 'spc_database_optimization_counts';
 	const COUNTS_CACHE_TTL = MINUTE_IN_SECONDS;
+	const ERROR_CODE       = 'spc_database_optimization_failed';
+
+	/**
+	 * Per-site tables every WordPress version creates; later core tables may be missing from a never-upgraded copy.
+	 */
+	private const CORE_SITE_TABLES = array( 'options', 'posts', 'comments', 'links' );
 
 	/**
 	 * Database_Optimization constructor.
@@ -175,32 +181,61 @@ class Database_Optimization implements Module_Interface {
 	/**
 	 * Execute paginated database query with callback processing.
 	 *
-	 * @param string   $query_template SQL query template with %d placeholders for LIMIT and OFFSET.
-	 * @param callable $callback       Function to process each batch of results.
-	 * @param int      $batch_size     Number of records to process per batch.
+	 * Pages by the last selected key instead of OFFSET, because the callback deletes the rows it receives.
+	 *
+	 * @param string                      $query_template SQL query template with placeholders for the key cursor, then LIMIT.
+	 * @param int|string                  $cursor         Key value preceding the first row to select.
+	 * @param callable(list<string>): int $callback       Function to process each batch of keys, returning the number processed.
+	 * @param int                         $batch_size     Number of records to process per batch.
 	 * @return int Total number of items processed.
+	 * @throws \Exception When a batch query fails.
 	 */
-	private function paginated_query( $query_template, $callback, $batch_size = 100 ) {
+	private function paginated_query( string $query_template, $cursor, callable $callback, int $batch_size = 100 ): int {
 		global $wpdb;
-		$offset = 0;
-		$total  = 0;
+		$total = 0;
 		do {
 			$query = $wpdb->get_col(
 				$wpdb->prepare(
 					$query_template, //phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-					$batch_size,
-					$offset
+					$cursor,
+					$batch_size
 				)
 			);
 
-			if ( $query ) {
-				$total += call_user_func( $callback, $query );
+			if ( '' !== $wpdb->last_error ) {
+				throw new \Exception( $wpdb->last_error );
 			}
 
-			$offset += $batch_size;
+			if ( $query ) {
+				$total += call_user_func( $callback, $query );
+				$cursor = end( $query );
+			}
 		} while ( count( $query ) === $batch_size );
 
 		return $total;
+	}
+
+	/**
+	 * Count one deletion attempt.
+	 *
+	 * A falsy result without a database error is a skip (e.g. refused via `pre_delete_post`), not a failure.
+	 *
+	 * @param bool $deleted Whether the item was deleted.
+	 * @return int 1 when deleted, 0 when skipped.
+	 * @throws \Exception When the database rejected the deletion.
+	 */
+	private function count_deletion( bool $deleted ): int {
+		global $wpdb;
+
+		if ( $deleted ) {
+			return 1;
+		}
+
+		if ( '' !== $wpdb->last_error ) {
+			throw new \Exception( $wpdb->last_error );
+		}
+
+		return 0;
 	}
 
 	/**
@@ -324,23 +359,24 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Executes all database optimization methods.
 	 *
-	 * @return string Success or error message.
-	 * @throws \Exception When database optimization fails.
+	 * @return string|\WP_Error Success message, or the errors of every failed step.
 	 */
 	public function remove_all() {
-		try {
-			foreach ( $this->intervals as $interval ) {
-				call_user_func( $interval['callback'] );
-			}
+		$errors = new \WP_Error();
 
-			return __( 'Database optimized successfully', 'wp-cloudflare-page-cache' );
-		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while optimizing the database. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage(),
-			);
+		foreach ( $this->intervals as $interval ) {
+			$result = call_user_func( $interval['callback'] );
+
+			if ( is_wp_error( $result ) ) {
+				$errors->merge_from( $result );
+			}
 		}
+
+		if ( $errors->has_errors() ) {
+			return $errors;
+		}
+
+		return __( 'Database optimized successfully', 'wp-cloudflare-page-cache' );
 	}
 
 	/**
@@ -348,19 +384,19 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Removes all post revisions from the database in batches.
 	 *
-	 * @return string Success or error message with count of removed revisions.
-	 * @throws \Exception When revision removal fails.
+	 * @return string|\WP_Error Success message with count of removed revisions, or the error.
 	 */
 	public function remove_revision_posts() {
 		try {
 			global $wpdb;
 
 			$posts = $this->paginated_query(
-				"SELECT ID FROM $wpdb->posts WHERE post_type = 'revision' LIMIT %d OFFSET %d",
+				"SELECT ID FROM $wpdb->posts WHERE post_type = 'revision' AND ID > %d ORDER BY ID LIMIT %d",
+				0,
 				function ( $batch ) {
 					$count = 0;
 					foreach ( $batch as $id ) {
-						$count += wp_delete_post_revision( intval( $id ) ) instanceof \WP_Post ? 1 : 0;
+						$count += $this->count_deletion( wp_delete_post_revision( intval( $id ) ) instanceof \WP_Post );
 					}
 					return $count;
 				}
@@ -372,10 +408,13 @@ class Database_Optimization implements Module_Interface {
 				$posts
 			);
 		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while removing post revisions. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage()
+			return new \WP_Error(
+				self::ERROR_CODE,
+				sprintf(
+					// translators: %s is error.
+					__( 'An error occurred while removing post revisions. Error: %s', 'wp-cloudflare-page-cache' ),
+					$e->getMessage()
+				)
 			);
 		}
 	}
@@ -385,19 +424,19 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Removes all auto-draft posts from the database in batches.
 	 *
-	 * @return string Success or error message with count of removed drafts.
-	 * @throws \Exception When draft removal fails.
+	 * @return string|\WP_Error Success message with count of removed drafts, or the error.
 	 */
 	public function remove_draft_posts() {
 		try {
 			global $wpdb;
 
 			$posts = $this->paginated_query(
-				"SELECT ID FROM $wpdb->posts WHERE post_status = 'auto-draft' LIMIT %d OFFSET %d",
+				"SELECT ID FROM $wpdb->posts WHERE post_status = 'auto-draft' AND ID > %d ORDER BY ID LIMIT %d",
+				0,
 				function ( $batch ) {
 					$count = 0;
 					foreach ( $batch as $id ) {
-						$count += wp_delete_post( intval( $id ), true ) instanceof \WP_Post ? 1 : 0;
+						$count += $this->count_deletion( wp_delete_post( intval( $id ), true ) instanceof \WP_Post );
 					}
 					return $count;
 				}
@@ -409,10 +448,13 @@ class Database_Optimization implements Module_Interface {
 				$posts
 			);
 		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while removing auto-draft posts. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage(),
+			return new \WP_Error(
+				self::ERROR_CODE,
+				sprintf(
+					// translators: %s is error.
+					__( 'An error occurred while removing auto-draft posts. Error: %s', 'wp-cloudflare-page-cache' ),
+					$e->getMessage()
+				)
 			);
 		}
 	}
@@ -422,19 +464,19 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Removes all trashed posts from the database in batches.
 	 *
-	 * @return string Success or error message with count of removed posts.
-	 * @throws \Exception When trashed post removal fails.
+	 * @return string|\WP_Error Success message with count of removed posts, or the error.
 	 */
 	public function remove_trashed_posts() {
 		try {
 			global $wpdb;
 
 			$posts = $this->paginated_query(
-				"SELECT ID FROM $wpdb->posts WHERE post_status = 'trash' LIMIT %d OFFSET %d",
+				"SELECT ID FROM $wpdb->posts WHERE post_status = 'trash' AND ID > %d ORDER BY ID LIMIT %d",
+				0,
 				function ( $batch ) {
 					$count = 0;
 					foreach ( $batch as $id ) {
-						$count += wp_delete_post( intval( $id ), true ) instanceof \WP_Post ? 1 : 0;
+						$count += $this->count_deletion( wp_delete_post( intval( $id ), true ) instanceof \WP_Post );
 					}
 					return $count;
 				}
@@ -446,10 +488,13 @@ class Database_Optimization implements Module_Interface {
 				$posts,
 			);
 		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while removing trashed posts. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage(),
+			return new \WP_Error(
+				self::ERROR_CODE,
+				sprintf(
+					// translators: %s is error.
+					__( 'An error occurred while removing trashed posts. Error: %s', 'wp-cloudflare-page-cache' ),
+					$e->getMessage()
+				)
 			);
 		}
 	}
@@ -459,19 +504,19 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Removes all spam comments from the database in batches.
 	 *
-	 * @return string Success or error message with count of removed comments.
-	 * @throws \Exception When spam comment removal fails.
+	 * @return string|\WP_Error Success message with count of removed comments, or the error.
 	 */
 	public function remove_spam_comments() {
 		try {
 			global $wpdb;
 
 			$comments = $this->paginated_query(
-				"SELECT comment_ID FROM $wpdb->comments WHERE comment_approved = 'spam' LIMIT %d OFFSET %d",
+				"SELECT comment_ID FROM $wpdb->comments WHERE comment_approved = 'spam' AND comment_ID > %d ORDER BY comment_ID LIMIT %d",
+				0,
 				function ( $batch ) {
 					$count = 0;
 					foreach ( $batch as $id ) {
-						$count += wp_delete_comment( intval( $id ), true );
+						$count += $this->count_deletion( wp_delete_comment( intval( $id ), true ) );
 					}
 					return $count;
 				}
@@ -483,10 +528,13 @@ class Database_Optimization implements Module_Interface {
 				$comments
 			);
 		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while removing spam comments. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage()
+			return new \WP_Error(
+				self::ERROR_CODE,
+				sprintf(
+					// translators: %s is error.
+					__( 'An error occurred while removing spam comments. Error: %s', 'wp-cloudflare-page-cache' ),
+					$e->getMessage()
+				)
 			);
 		}
 	}
@@ -496,19 +544,19 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Removes all trashed and post-trashed comments from the database in batches.
 	 *
-	 * @return string Success or error message with count of removed comments.
-	 * @throws \Exception When trashed comment removal fails.
+	 * @return string|\WP_Error Success message with count of removed comments, or the error.
 	 */
 	public function remove_trashed_comments() {
 		try {
 			global $wpdb;
 
 			$comments = $this->paginated_query(
-				"SELECT comment_ID FROM $wpdb->comments WHERE (comment_approved = 'trash' OR comment_approved = 'post-trashed') LIMIT %d OFFSET %d",
+				"SELECT comment_ID FROM $wpdb->comments WHERE (comment_approved = 'trash' OR comment_approved = 'post-trashed') AND comment_ID > %d ORDER BY comment_ID LIMIT %d",
+				0,
 				function ( $batch ) {
 					$count = 0;
 					foreach ( $batch as $id ) {
-						$count += wp_delete_comment( intval( $id ), true );
+						$count += $this->count_deletion( wp_delete_comment( intval( $id ), true ) );
 					}
 					return $count;
 				}
@@ -520,10 +568,13 @@ class Database_Optimization implements Module_Interface {
 				$comments
 			);
 		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while removing trashed comments. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage()
+			return new \WP_Error(
+				self::ERROR_CODE,
+				sprintf(
+					// translators: %s is error.
+					__( 'An error occurred while removing trashed comments. Error: %s', 'wp-cloudflare-page-cache' ),
+					$e->getMessage()
+				)
 			);
 		}
 	}
@@ -533,8 +584,7 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Removes all transients and site transients from the database in batches.
 	 *
-	 * @return string Success or error message with count of removed transients.
-	 * @throws \Exception When transient removal fails.
+	 * @return string|\WP_Error Success message with count of removed transients, or the error.
 	 */
 	public function remove_transients() {
 		try {
@@ -547,16 +597,19 @@ class Database_Optimization implements Module_Interface {
 
 			$transients = $this->paginated_query(
 				"SELECT option_name FROM $wpdb->options
-				WHERE (option_name LIKE '$transient_like' AND option_name NOT LIKE '$transient_timeout_like')
-					OR (option_name LIKE '$site_transient_like' AND option_name NOT LIKE '$site_timeout_like')
-				LIMIT %d OFFSET %d",
+				WHERE ((option_name LIKE '$transient_like' AND option_name NOT LIKE '$transient_timeout_like')
+					OR (option_name LIKE '$site_transient_like' AND option_name NOT LIKE '$site_timeout_like'))
+					AND option_name > %s
+				ORDER BY option_name
+				LIMIT %d",
+				'',
 				function ( $batch ) {
 					$count = 0;
 					foreach ( $batch as $transient ) {
 						if ( strpos( $transient, '_site_transient_' ) !== false ) {
-							$count += (int) delete_site_transient( str_replace( '_site_transient_', '', $transient ) );
+							$count += $this->count_deletion( delete_site_transient( str_replace( '_site_transient_', '', $transient ) ) );
 						} else {
-							$count += (int) delete_transient( str_replace( '_transient_', '', $transient ) );
+							$count += $this->count_deletion( delete_transient( str_replace( '_transient_', '', $transient ) ) );
 						}
 					}
 					return $count;
@@ -569,10 +622,13 @@ class Database_Optimization implements Module_Interface {
 				$transients,
 			);
 		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while removing transients. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage(),
+			return new \WP_Error(
+				self::ERROR_CODE,
+				sprintf(
+					// translators: %s is error.
+					__( 'An error occurred while removing transients. Error: %s', 'wp-cloudflare-page-cache' ),
+					$e->getMessage()
+				)
 			);
 		}
 	}
@@ -580,47 +636,219 @@ class Database_Optimization implements Module_Interface {
 	/**
 	 * Optimize database tables.
 	 *
-	 * Optimizes non-InnoDB database tables that have free space.
+	 * Optimizes the current site's non-InnoDB database tables that have free space.
 	 *
-	 * @return string Success or error message with count of optimized tables.
-	 * @throws \Exception When table optimization fails.
+	 * @return string|\WP_Error Success message with count of optimized tables, or the error.
 	 */
 	public function optimize_database_table() {
+		$tables = 0;
+		$errors = array();
+
 		try {
-			$tables = 0;
-			if ( defined( 'DB_NAME' ) ) {
-				global $wpdb;
-
-				$query = $wpdb->get_results( "SELECT table_name AS table_name, data_free AS data_free FROM information_schema.tables WHERE table_schema = '" . esc_sql( DB_NAME ) . "' and Engine <> 'InnoDB' and data_free > 0" );
-
-				if ( $query ) {
-					foreach ( $query as $table ) {
-						$results = $wpdb->get_results( 'OPTIMIZE TABLE ' . esc_sql( $table->table_name ) );
-
-						foreach ( $results as $result ) {
-							if ( isset( $result->Msg_text ) && 'OK' === $result->Msg_text ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
-								++$tables;
-							}
-						}
-					}
+			foreach ( $this->get_optimizable_tables() as $table_name ) {
+				try {
+					$tables += (int) $this->optimize_table( $table_name );
+				} catch ( \Exception $e ) {
+					$errors[] = $table_name . ': ' . $e->getMessage();
 				}
 			}
-			if ( $tables > 0 ) {
-				return sprintf(
-				// translators: %d is the number of optimized database tables.
-					_n( '%d database table optimized.', '%d database tables optimized.', $tables, 'wp-cloudflare-page-cache' ),
-					$tables
-				);
-			} else {
-				return __( 'No database tables are eligible for optimization.', 'wp-cloudflare-page-cache' );
-			}
 		} catch ( \Exception $e ) {
-			return sprintf(
-				// translators: %s is error.
-				__( 'An error occurred while optimizing the table. Error: %s', 'wp-cloudflare-page-cache' ),
-				$e->getMessage()
+			$errors[] = $e->getMessage();
+		}
+
+		if ( ! empty( $errors ) ) {
+			return new \WP_Error(
+				self::ERROR_CODE,
+				sprintf(
+					// translators: %s is error.
+					__( 'An error occurred while optimizing the table. Error: %s', 'wp-cloudflare-page-cache' ),
+					implode( '; ', $errors )
+				)
 			);
 		}
+
+		if ( $tables > 0 ) {
+			return sprintf(
+			// translators: %d is the number of optimized database tables.
+				_n( '%d database table optimized.', '%d database tables optimized.', $tables, 'wp-cloudflare-page-cache' ),
+				$tables
+			);
+		}
+
+		return __( 'No database tables are eligible for optimization.', 'wp-cloudflare-page-cache' );
+	}
+
+	/**
+	 * Get the current site's non-InnoDB tables that have free space.
+	 *
+	 * @return list<string> Table names.
+	 * @throws \Exception When the table list cannot be read.
+	 */
+	private function get_optimizable_tables(): array {
+		global $wpdb;
+
+		if ( ! defined( 'DB_NAME' ) ) {
+			return array();
+		}
+
+		/** @var list<string> $tables */
+		$tables = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT table_name FROM information_schema.tables WHERE table_schema = %s AND table_name LIKE %s AND Engine <> 'InnoDB' AND data_free > 0",
+				DB_NAME,
+				$wpdb->esc_like( $wpdb->prefix ) . '%'
+			)
+		);
+
+		if ( '' !== $wpdb->last_error ) {
+			throw new \Exception( $wpdb->last_error );
+		}
+
+		$tables = $this->exclude_other_installations( $tables, DB_NAME );
+
+		return is_multisite() ? $this->exclude_network_tables( $tables ) : $tables;
+	}
+
+	/**
+	 * Drop the tables of other WordPress installations whose prefix extends the current one (e.g. `wp_qa2_` under `wp_`).
+	 *
+	 * @param list<string> $tables Table names matching the current site's prefix.
+	 * @param string       $schema Database holding the tables.
+	 * @return list<string>
+	 * @throws \Exception When the table list cannot be read.
+	 */
+	private function exclude_other_installations( array $tables, string $schema ): array {
+		global $wpdb;
+
+		/** @var list<string> $schema_tables */
+		$schema_tables = $wpdb->get_col(
+			$wpdb->prepare(
+				'SELECT table_name FROM information_schema.tables WHERE table_schema = %s AND table_name LIKE %s',
+				$schema,
+				$wpdb->esc_like( $wpdb->prefix ) . '%'
+			)
+		);
+
+		if ( '' !== $wpdb->last_error ) {
+			throw new \Exception( $wpdb->last_error );
+		}
+
+		$other_prefixes = $this->find_other_installation_prefixes( $schema_tables );
+
+		return array_values(
+			array_filter(
+				$tables,
+				function ( string $table ) use ( $other_prefixes ): bool {
+					foreach ( $other_prefixes as $other_prefix ) {
+						if ( 0 === strpos( strtolower( $table ), $other_prefix ) ) {
+							return false;
+						}
+					}
+
+					return true;
+				}
+			)
+		);
+	}
+
+	/**
+	 * Find the prefixes, longer than the current one, under which every `CORE_SITE_TABLES` table exists.
+	 *
+	 * Names are compared in lowercase: with `lower_case_table_names` the schema reports them lowercased.
+	 *
+	 * @param list<string> $schema_tables Table names matching the current site's prefix.
+	 * @return list<string> Lowercase prefixes.
+	 */
+	private function find_other_installation_prefixes( array $schema_tables ): array {
+		global $wpdb;
+
+		$existing   = array_flip( array_map( 'strtolower', $schema_tables ) );
+		$own_prefix = strtolower( $wpdb->prefix );
+
+		$other_prefixes = array();
+		foreach ( $schema_tables as $table ) {
+			$table = strtolower( $table );
+			$stem  = substr( $table, 0, -strlen( 'options' ) );
+
+			if ( $stem . 'options' !== $table || $stem === $own_prefix ) {
+				continue;
+			}
+
+			foreach ( self::CORE_SITE_TABLES as $core_table ) {
+				if ( ! isset( $existing[ $stem . $core_table ] ) ) {
+					continue 2;
+				}
+			}
+
+			$other_prefixes[] = $stem;
+		}
+
+		return $other_prefixes;
+	}
+
+	/**
+	 * Drop the network-wide tables and, on the main site, the other sites' tables its prefix also matches.
+	 *
+	 * @param list<string> $tables Table names matching the current site's prefix.
+	 * @return list<string>
+	 */
+	private function exclude_network_tables( array $tables ): array {
+		global $wpdb;
+
+		$global_tables     = array_map( 'strtolower', $wpdb->tables( 'global' ) );
+		$site_table_prefix = '/^' . preg_quote( $wpdb->base_prefix, '/' ) . '(\d+)_/i';
+		$is_main_prefix    = $wpdb->prefix === $wpdb->base_prefix;
+
+		return array_values(
+			array_filter(
+				$tables,
+				function ( string $table ) use ( $global_tables, $site_table_prefix, $is_main_prefix ): bool {
+					if ( in_array( strtolower( $table ), $global_tables, true ) ) {
+						return false;
+					}
+
+					if ( ! $is_main_prefix || ! preg_match( $site_table_prefix, $table, $match ) ) {
+						return true;
+					}
+
+					// Digit-led plugin tables (e.g. `404_to_301`) belong to the main site unless a site has that ID.
+					$site = get_site( (int) $match[1] );
+
+					return null === $site || get_current_blog_id() === (int) $site->blog_id;
+				}
+			)
+		);
+	}
+
+	/**
+	 * Optimize a single table.
+	 *
+	 * MySQL reports a failed OPTIMIZE as an `Error` result row, not as a query error.
+	 *
+	 * @param string $table_name Table to optimize.
+	 * @return bool Whether MySQL reported the table as optimized.
+	 * @throws \Exception When the table could not be optimized.
+	 */
+	private function optimize_table( string $table_name ): bool {
+		global $wpdb;
+
+		/** @var list<array{Table: string, Op: string, Msg_type: string, Msg_text: string}> $results */
+		$results = (array) $wpdb->get_results( $wpdb->prepare( 'OPTIMIZE TABLE %i', $table_name ), ARRAY_A );
+
+		if ( '' !== $wpdb->last_error ) {
+			throw new \Exception( $wpdb->last_error );
+		}
+
+		$optimized = false;
+		foreach ( $results as $result ) {
+			if ( 0 === strcasecmp( $result['Msg_type'], 'error' ) ) {
+				throw new \Exception( $result['Msg_text'] );
+			}
+
+			$optimized = $optimized || 'OK' === $result['Msg_text'];
+		}
+
+		return $optimized;
 	}
 
 	/**

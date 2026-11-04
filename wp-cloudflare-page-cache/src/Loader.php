@@ -3,6 +3,7 @@
 namespace SPC;
 
 use SPC\Modules\Abilities;
+use SPC\Modules\Action_Scheduler_Guard;
 use SPC\Modules\Admin;
 use SPC\Modules\Assets_Manager;
 use SPC\Modules\Cache_Buster;
@@ -74,6 +75,7 @@ class Loader {
 		$this->modules['rest_server']              = new Rest_Server();
 		$this->modules['third_party']              = new Third_Party();
 		$this->modules['metrics_cleanup']          = new Metrics_Cleanup();
+		$this->modules['action_scheduler_guard']   = new Action_Scheduler_Guard();
 		$this->modules['assets_manager']           = new Assets_Manager();
 		$this->modules['page_settings_metabox']    = new Page_Settings_Metabox();
 		$this->modules['abilities']                = new Abilities();

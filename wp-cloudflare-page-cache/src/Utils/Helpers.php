@@ -297,6 +297,33 @@ class Helpers {
 	}
 
 	/**
+	 * Whether this request renders without SSL on a site configured for HTTPS.
+	 *
+	 * WordPress derives asset URL schemes from `is_ssl()`, and the disk cache key ignores the
+	 * scheme, so storing such a render would serve `http://` assets to HTTPS visitors.
+	 *
+	 * @return bool
+	 */
+	public static function is_non_ssl_render_of_https_site(): bool {
+		return ! is_ssl() && self::is_https_site();
+	}
+
+	/**
+	 * Whether the WordPress Address or the Site Address is configured as `https://`.
+	 *
+	 * @return bool
+	 */
+	public static function is_https_site(): bool {
+		foreach ( [ 'home', 'siteurl' ] as $option ) {
+			if ( 0 === stripos( (string) get_option( $option ), 'https://' ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * Whether WordPress is serving a public, non-HTML document on this request:
 	 * a feed, an XML sitemap (core or third-party such as Yoast) or robots.txt.
 	 *
@@ -847,6 +874,20 @@ class Helpers {
 	 */
 	public static function home_url( $path = '', $scheme = null ) {
 		return self::get_home_url( null, $path, $scheme );
+	}
+
+	/**
+	 * Remove the cache buster from a URL, keeping the rest of its query string as written.
+	 *
+	 * @param string $url URL.
+	 *
+	 * @return string
+	 */
+	public static function remove_cache_buster( string $url ): string {
+		$cache_buster = preg_quote( SWCFPC_CACHE_BUSTER, '/' );
+		$url          = (string) preg_replace( "/([?&]){$cache_buster}=[^&#]*&/", '$1', $url );
+
+		return (string) preg_replace( "/[?&]{$cache_buster}=[^&#]*(?=#|$)/", '', $url );
 	}
 
 	/**

@@ -1470,6 +1470,10 @@ class Rest_Server implements Module_Interface {
 
 			$database_optimization->clear_cleanup_counts_cache();
 
+			if ( is_wp_error( $message ) ) {
+				return $this->message_response( implode( ' ', $message->get_error_messages() ), 500 );
+			}
+
 			return $this->message_response( $message );
 		} catch ( \Exception $e ) {
 			return $this->message_response(

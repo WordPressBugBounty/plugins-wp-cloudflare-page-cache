@@ -65,7 +65,7 @@ class Preloader_Process implements Module_Interface {
 	 * @param string $item
 	 */
 	public function preloader_jobs( $item ): void {
-		if ( empty( $item ) ) {
+		if ( ! self::is_preloadable_url( $item ) ) {
 			Logger::log( 'preloader::preloader_jobs', 'Unable to find a valid URL to preload. Exit.' );
 
 			return;
@@ -127,8 +127,8 @@ class Preloader_Process implements Module_Interface {
 	}
 
 	/**
-	 * Check whether a URL can be preloaded: an http(s) URL of this site whose path does not
-	 * contain a non-web scheme such as `/tel:` or `/mailto:`.
+	 * Check whether a URL can be preloaded: an http(s) URL of this site, on the port of the home URL,
+	 * whose path does not contain a non-web scheme such as `/tel:` or `/mailto:`.
 	 *
 	 * @param mixed $url Candidate URL.
 	 *
@@ -145,9 +145,32 @@ class Preloader_Process implements Module_Interface {
 			return false;
 		}
 
+		if ( self::get_non_default_port( $url ) !== self::get_non_default_port( home_url() ) ) {
+			return false;
+		}
+
 		$path = rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) );
 
 		return preg_match( '#/(?:' . implode( '|', self::NON_WEB_SCHEMES ) . '):#i', $path ) !== 1;
+	}
+
+	/**
+	 * Get the explicit port of a URL, ignoring the default port of its scheme.
+	 *
+	 * @param string $url URL.
+	 *
+	 * @return int|null The port, or null when it is missing or the default port of the scheme.
+	 */
+	private static function get_non_default_port( string $url ): ?int {
+		$port = wp_parse_url( $url, PHP_URL_PORT );
+
+		if ( ! is_int( $port ) ) {
+			return null;
+		}
+
+		$default_port = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ) === 'https' ? 443 : 80;
+
+		return $port === $default_port ? null : $port;
 	}
 
 	/**

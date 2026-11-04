@@ -162,7 +162,7 @@ function swcfpc_is_this_page_cachable() {
 
 function swcfpc_is_api_request() {
 	// WordPress standard API
-	if ( ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || strcasecmp( substr( $_SERVER['REQUEST_URI'], 0, 8 ), '/wp-json' ) == 0 ) {
+	if ( ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || isset( $_GET['rest_route'] ) || strcasecmp( substr( $_SERVER['REQUEST_URI'], 0, 8 ), '/wp-json' ) == 0 ) {
 		return true;
 	}
 
@@ -245,7 +245,7 @@ function swcfpc_fallback_cache_end( $html ) {
 				return $html;
 			}
 
-			if ( ! \SPC\Utils\Helpers::is_cacheable_response_headers() ) {
+			if ( ! \SPC\Utils\Helpers::is_cacheable_response_headers() || \SPC\Utils\Helpers::is_non_ssl_render_of_https_site() ) {
 				if ( swcfpc_is_fallback_refresh_request() ) {
 					swcfpc_release_refresh_lock( $cache_key, $cache_path );
 				}
@@ -703,7 +703,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'relatedposts_position',
 				'remodel',
 				'replytocom',
-				'rest_route',
 				'reverse-paginate',
 				'rid',
 				'rnd',

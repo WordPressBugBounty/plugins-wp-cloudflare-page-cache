@@ -4,7 +4,7 @@ Tags: cache, cloudflare, pagespeed, speed optimization, cdn
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 5.3.8
+Stable tag: 5.3.9
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -195,26 +195,21 @@ Check the FAQ tab in plugin settings first. If needed, enable log mode and send 
 
 == Changelog ==
 
-#####   Version 5.3.8 (2026-10-20)
+#####   Version 5.3.9 (2026-11-04)
 
-- Fixed pages crashing during upgrade with an old fallback cache file.
-- Fixed excessive password generation slowing every uncached page load
-- Fixed preloader queueing invalid phone and email links as pages
-- Fixed the public optimization endpoint to verify signatures securely.
-- Fixed Purge Cache on trashed posts clearing the old public URL
-- Fixed manual cache purge showing generic error instead of actual failure reason.
-- Fixed leftover cached pages remaining after turning HTML-only purging off
-- Fixed the preloader queueing invalid taxonomy and excluded URLs.
-- Fixed late-loading Google Fonts falling back to default fonts
-- Fixed admin stylesheet restyling other plugins' admin pages
-- Fixed commenter details leaking into cached pages for other visitors
-- Fixed unrelated events purging related pages or the whole cache
-- Fixed Remove Unused CSS staying inactive when another plugin rewrote the optimizer script.
-- Fixed queued cache purges exhausting PHP memory on large queues
-- Fixed SEOPress sitemaps being cached instead of bypassed automatically
-- Fixed batched Cloudflare purges reporting success when batches failed
-- Fixed Transform Rule leaving a leading ampersand in cleaned URLs.
-- Fixed the Transform Rule leaving excluded parameters after retained parameters.
+- Fixed the Easy MCP notice visibility in dark mode
+- Fixed cron crashes when the background queue met a database deadlock.
+- Fixed disk cache serving HTTP pages to HTTPS visitors.
+- Fixed failed database optimization wrongly showing a success message.
+- Fixed minified pages losing comment-like text inside attribute values
+- Fixed database cleanup skipping items when more than one batch existed.
+- Fixed delayed scripts missing page-ready setup after loading
+- Fixed the toolbar item purging the viewed archive page.
+- Fixed database optimization affecting tables outside the current site.
+- Fixed the preloader requesting sitemap URLs on unintended ports
+- Fixed query-style REST requests receiving cached pages instead of JSON.
+- Fixed Cloudflare edge caching when saved rule used another host
+- Fixed dashboard crash when stored settings were unreadable.
 - Updated dependencies
 
 

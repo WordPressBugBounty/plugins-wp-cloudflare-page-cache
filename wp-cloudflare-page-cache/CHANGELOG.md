@@ -1,3 +1,20 @@
+#####   Version 5.3.9 (2026-11-04)
+
+- Fixed the Easy MCP notice visibility in dark mode
+- Fixed cron crashes when the background queue met a database deadlock.
+- Fixed disk cache serving HTTP pages to HTTPS visitors.
+- Fixed failed database optimization wrongly showing a success message.
+- Fixed minified pages losing comment-like text inside attribute values
+- Fixed database cleanup skipping items when more than one batch existed.
+- Fixed delayed scripts missing page-ready setup after loading
+- Fixed the toolbar item purging the viewed archive page.
+- Fixed database optimization affecting tables outside the current site.
+- Fixed the preloader requesting sitemap URLs on unintended ports
+- Fixed query-style REST requests receiving cached pages instead of JSON.
+- Fixed Cloudflare edge caching when saved rule used another host
+- Fixed dashboard crash when stored settings were unreadable.
+- Updated dependencies
+
 #####   Version 5.3.8 (2026-10-20)
 
 - Fixed pages crashing during upgrade with an old fallback cache file.

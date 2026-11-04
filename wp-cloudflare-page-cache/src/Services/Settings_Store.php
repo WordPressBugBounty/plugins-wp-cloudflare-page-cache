@@ -484,7 +484,9 @@ class Settings_Store {
 	 * Refresh the settings from the database.
 	 */
 	public function refresh() {
-		$this->stored_config               = get_option( self::CONFIG_OPTION, [] );
+		// Installs from before 4.5.6 may still hold the config double-serialized.
+		$stored_config                     = maybe_unserialize( get_option( self::CONFIG_OPTION, [] ) );
+		$this->stored_config               = is_array( $stored_config ) ? $stored_config : [];
 		$this->config                      = [];
 		$this->unreadable_encrypted_fields = [];
 		$this->encryption_state_valid      = true;

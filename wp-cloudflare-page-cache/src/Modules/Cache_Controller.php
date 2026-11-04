@@ -824,20 +824,79 @@ class Cache_Controller implements Module_Interface {
 			die( wp_json_encode( $return_array ) );
 		}
 
-		$post_id = (int) $data['post_id'];
+		die( wp_json_encode( $this->purge_single( is_array( $data ) ? $data : [] ) ) );
+	}
 
-		$urls = Cache_Invalidation_Hooks::get_post_related_links( $post_id );
+	/**
+	 * Purge the target of a single-page purge request.
+	 *
+	 * @param array<string, mixed> $data Decoded request data, with `url`, `post_id` or both.
+	 *
+	 * @return array{status: 'ok', success_msg: string}|array{status: 'error', error: string}
+	 */
+	private function purge_single( array $data ): array {
+		$urls = self::get_single_purge_urls( $data );
 
-		if ( ! $this->purge_urls_internal( $urls, false ) ) {
-			$return_array['status'] = 'error';
-			$return_array['error']  = __( 'An error occurred while cleaning the cache. Please check log file for further details.', 'wp-cloudflare-page-cache' );
-			die( wp_json_encode( $return_array ) );
+		if ( $urls === [] ) {
+			return [
+				'status' => 'error',
+				'error'  => __( 'None of the provided targets could be resolved to a URL of this site.', 'wp-cloudflare-page-cache' ),
+			];
 		}
 
-		Logger::log( 'cache_controller::ajax_purge_single_post_cache', "Purge Cloudflare cache for only post id {$post_id} and related contents" );
+		if ( ! $this->purge_urls_internal( $urls, false ) ) {
+			return [
+				'status' => 'error',
+				'error'  => __( 'An error occurred while cleaning the cache. Please check log file for further details.', 'wp-cloudflare-page-cache' ),
+			];
+		}
 
-		$return_array['success_msg'] = __( 'Cache purged. The change may take up to 30 seconds to fully propagate.', 'wp-cloudflare-page-cache' );
+		Logger::log( 'cache_controller::ajax_purge_single_post_cache', 'Purge Cloudflare cache for only ' . Logger::describe_urls( $urls ) );
 
-		die( wp_json_encode( $return_array ) );
+		return [
+			'status'      => 'ok',
+			'success_msg' => __( 'Cache purged. The change may take up to 30 seconds to fully propagate.', 'wp-cloudflare-page-cache' ),
+		];
+	}
+
+	/**
+	 * Get the URLs to purge for a single-page purge request: the given same-site URL, a post and its related pages, or both.
+	 *
+	 * @param array<string, mixed> $data Decoded request data, with `url`, `post_id` or both.
+	 *
+	 * @return array<int, string> Empty when the URL is rejected or no target is given.
+	 */
+	private static function get_single_purge_urls( array $data ): array {
+		$urls = isset( $data['post_id'] ) ? Cache_Invalidation_Hooks::get_post_related_links( (int) $data['post_id'] ) : [];
+
+		if ( isset( $data['url'] ) && is_string( $data['url'] ) ) {
+			$url = esc_url_raw( Helpers::remove_cache_buster( $data['url'] ), [ 'http', 'https' ] );
+
+			if ( ! self::has_home_origin( $url ) ) {
+				return [];
+			}
+
+			$urls[] = $url;
+		}
+
+		return array_values( array_unique( $urls ) );
+	}
+
+	/**
+	 * Whether a URL is on the home host and port, so a purge cannot make the preloader fetch another service on the same host.
+	 *
+	 * Without an explicit home port, either scheme's default port is the site: the AJAX request can run over HTTPS while the page was HTTP.
+	 */
+	private static function has_home_origin( string $url ): bool {
+		$target = wp_parse_url( $url );
+		$home   = wp_parse_url( home_url() );
+
+		if ( ! is_array( $target ) || ! is_array( $home ) || ! isset( $target['host'], $target['scheme'], $home['host'] ) ) {
+			return false;
+		}
+
+		$default_port = strtolower( $target['scheme'] ) === 'https' ? 443 : 80;
+
+		return strcasecmp( $target['host'], $home['host'] ) === 0 && ( $target['port'] ?? $default_port ) === ( $home['port'] ?? $default_port );
 	}
 }

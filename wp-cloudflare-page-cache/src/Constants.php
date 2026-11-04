@@ -567,7 +567,6 @@ class Constants {
 		'relatedposts_position',
 		'remodel',
 		'replytocom',
-		'rest_route',
 		'reverse-paginate',
 		'rid',
 		'rnd',

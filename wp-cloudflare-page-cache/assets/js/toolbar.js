@@ -107,10 +107,11 @@
     )
   }
 
-  function swcfpc_purge_single_post_cache(post_id) {
-    const dataJSON = encodeURIComponent(JSON.stringify({
-      post_id,
-    }))
+  /**
+   * @param {{post_id?: string, url?: string}} target Post to purge with its related pages, a single URL, or both.
+   */
+  function swcfpc_purge_single_cache(target) {
+    const dataJSON = encodeURIComponent(JSON.stringify(target))
 
     return swcfpc_run_toolbar_action(
       'swcfpc_purge_single_post_cache',
@@ -152,10 +153,21 @@
       document.querySelector('#wp-admin-bar-wp-cloudflare-super-page-cache-toolbar-purge-single a')?.addEventListener('click', (e) => {
         e.preventDefault()
 
-        const postId = e.currentTarget.getAttribute('href')?.replace('#', '')
+        // `<url>#<post id>`, where either part can be empty.
+        const [url, postId] = (e.currentTarget.getAttribute('href') ?? '').split('#')
+        /** @type {{post_id?: string, url?: string}} */
+        const target = {}
+
+        if (url) {
+          target.url = url
+        }
 
         if (postId) {
-          swcfpc_purge_single_post_cache(postId)
+          target.post_id = postId
+        }
+
+        if (url || postId) {
+          swcfpc_purge_single_cache(target)
         }
       })
 

@@ -75,6 +75,54 @@ class HTML_Minifier {
 	private const PLACEHOLDER_PATTERN = '%%SPC_HTML_MINIFIER_BLOCK_[a-f0-9]+%%';
 
 	/**
+	 * Elements whose content is parsed as text, so comment syntax inside them is not a comment.
+	 */
+	private const RAW_TEXT_TAGS = 'style|textarea|title|xmp';
+
+	/**
+	 * Raw-text elements whose content never renders. Only their content is reserved, so the tags keep inline spacing.
+	 */
+	private const INERT_RAW_TEXT_TAGS = 'iframe|noembed|noframes';
+
+	/**
+	 * Tag attributes up to the closing `>`, skipping a `>` inside quoted values.
+	 */
+	private const TAG_ATTRIBUTES = '(?>=\s*"[^"]*"|=\s*\'[^\']*\'|[^>])*+';
+
+	/**
+	 * End of a tag name: HTML whitespace, `/` or `>`. PCRE `\s` also matches a vertical tab, which HTML does not.
+	 */
+	private const TAG_NAME_END = '(?=[\t\n\f\r />])';
+
+	/**
+	 * Script content up to its real closing tag. After `<!--`, a nested `<script` must be closed before
+	 * `</script` ends the element, until `-->` leaves that escaped state.
+	 */
+	private const SCRIPT_CONTENT = '(?:[^<]++|<(?!!--|/script' . self::TAG_NAME_END . '))*+'
+		. '(?:<!(?=--)'
+		. '(?:[^<-]++|<script' . self::TAG_NAME_END . '(?:[^<-]++|(?!</script' . self::TAG_NAME_END . '|-->).)*+(?:</script' . self::TAG_NAME_END . ')?'
+		. '|(?!-->|</script' . self::TAG_NAME_END . ').)*+'
+		. '(?:-->)?(?:[^<]++|<(?!!--|/script' . self::TAG_NAME_END . '))*+)*+';
+
+	/**
+	 * Markup tokens in document order, so comments are only matched where the HTML parser sees them.
+	 *
+	 * A comment right after `<` or inside a character reference is kept whole: removing it would join the bytes
+	 * into a tag or reference. Raw-text blocks without a closing tag run to the end of the document, as they do in the browser.
+	 */
+	private const TOKEN_PATTERN = '#(?<kept>(?:<|&[\#a-z0-9]*+)<!--(?:-?>|.*?(?:--!?>|\z)))'
+		. '|(?<comment><!--(?:-?>|(?<body>.*?)(?<end>--!?>|\z)))'
+		. '|<(?<script>script)' . self::TAG_NAME_END . self::TAG_ATTRIBUTES
+		. '(?:>' . self::SCRIPT_CONTENT . '(?:</script' . self::TAG_NAME_END . self::TAG_ATTRIBUTES . '(?:>|\z)|\z)|\z)'
+		. '|(?<inert_open><(?<inert>' . self::INERT_RAW_TEXT_TAGS . ')' . self::TAG_NAME_END . self::TAG_ATTRIBUTES . '(?:>|\z))'
+		. '(?<inert_content>(?:[^<]++|<(?!/\k<inert>' . self::TAG_NAME_END . '))*+)'
+		. '|<(?<raw>' . self::RAW_TEXT_TAGS . ')' . self::TAG_NAME_END . self::TAG_ATTRIBUTES
+		. '(?:>(?:[^<]++|<(?!/\k<raw>' . self::TAG_NAME_END . '))*+(?:</\k<raw>' . self::TAG_NAME_END . self::TAG_ATTRIBUTES . '(?:>|\z))?)?'
+		. '|<(?<block>pre|code)(?=[\s/>])' . self::TAG_ATTRIBUTES . '>.*?</\k<block>\s*>'
+		. '|(?<tag></?[a-z][^\s/>]*' . self::TAG_ATTRIBUTES . '>?)'
+		. '|(?<bogus><[!?/][^>]*>?)#is';
+
+	/**
 	 * Minify cached HTML conservatively.
 	 *
 	 * Removes removable comments and indentation-style whitespace between tags,
@@ -95,41 +143,22 @@ class HTML_Minifier {
 		$html = str_replace( [ "\r\n", "\r" ], "\n", $html );
 
 		$protected_blocks = [];
-		$html             = preg_replace_callback(
-			'#<(pre|code|textarea|script|style)\b[^>]*>.*?</\1>#is',
-			function ( array $matches ) use ( &$protected_blocks, $html ): string {
-				$placeholder                      = $this->generate_placeholder( $html, $protected_blocks );
-				$protected_blocks[ $placeholder ] = $matches[0];
+		$reserve          = function ( string $content, string $kind = 'BLOCK' ) use ( &$protected_blocks, $html ): string {
+			$placeholder                      = $this->generate_placeholder( $html, $protected_blocks, $kind );
+			$protected_blocks[ $placeholder ] = $content;
 
-				return $placeholder;
-			},
-			$html
-		);
-
-		if ( $html === null ) {
-			return $original_html;
-		}
+			return $placeholder;
+		};
 
 		$html = preg_replace_callback(
-			'#<!--(.*?)-->#s',
-			function ( array $matches ) use ( $preserved_comment_markers ): string {
-				$body = trim( $matches[1] );
-
-				if ( in_array( strtolower( $body ), $preserved_comment_markers, true ) ) {
-					return $matches[0];
-				}
-
-				if ( $this->is_conditional_comment( $body ) ) {
-					return $matches[0];
-				}
-
-				if ( $this->is_spc_debug_comment( $body ) ) {
-					return $matches[0];
-				}
-
-				return '';
+			self::TOKEN_PATTERN,
+			function ( array $matches ) use ( $preserved_comment_markers, $reserve ): string {
+				return $this->process_token( $matches, $preserved_comment_markers, $reserve );
 			},
-			$html
+			$html,
+			-1,
+			$count,
+			PREG_UNMATCHED_AS_NULL
 		);
 
 		if ( $html === null ) {
@@ -157,11 +186,124 @@ class HTML_Minifier {
 			return $original_html;
 		}
 
+		// Trim before restoring so whitespace inside an unclosed block at the end survives.
+		$html = trim( $html );
+
 		if ( ! empty( $protected_blocks ) ) {
 			$html = strtr( $html, $protected_blocks );
 		}
 
-		return trim( $html );
+		return $html;
+	}
+
+	/**
+	 * Minify one markup token, reserving content that later passes must not rewrite.
+	 *
+	 * @param array<int|string, string|null> $matches TOKEN_PATTERN match; unmatched groups are null.
+	 * @param list<string>                   $preserved_comment_markers Lowercase comment bodies to keep.
+	 * @param callable(string, 'BLOCK'|'TEXT'=):string $reserve Returns the placeholder for reserved content.
+	 *
+	 * @return string
+	 */
+	private function process_token( array $matches, array $preserved_comment_markers, callable $reserve ): string {
+		$token = (string) $matches[0];
+
+		// Starts with visible text (`&am`, `<`), so surrounding whitespace must stay.
+		if ( $matches['kept'] !== null ) {
+			return $reserve( $token, 'TEXT' );
+		}
+
+		if ( $matches['comment'] !== null ) {
+			$comment = $this->filter_comment( $token, $matches['body'], (string) $matches['end'], $preserved_comment_markers );
+
+			return $comment === '' ? '' : $reserve( $comment );
+		}
+
+		if ( $matches['tag'] !== null ) {
+			return $this->reserve_markup_in_attribute_values( $matches['tag'], $reserve );
+		}
+
+		if ( $matches['inert_open'] !== null ) {
+			return $this->reserve_inert_content( $matches['inert_open'], (string) $matches['inert_content'], $reserve );
+		}
+
+		if ( $matches['bogus'] !== null ) {
+			return $token;
+		}
+
+		return $reserve( $token );
+	}
+
+	/**
+	 * Keep an inert raw-text start tag as markup and reserve its content when it holds markup-like text.
+	 *
+	 * @param string                                   $start_tag Start tag markup.
+	 * @param string                                   $content Element content up to its closing tag.
+	 * @param callable(string, 'BLOCK'|'TEXT'=):string $reserve Returns the placeholder for reserved content.
+	 *
+	 * @return string
+	 */
+	private function reserve_inert_content( string $start_tag, string $content, callable $reserve ): string {
+		$start_tag = $this->reserve_markup_in_attribute_values( $start_tag, $reserve );
+
+		if ( strpos( $content, '<' ) === false ) {
+			return $start_tag . $content;
+		}
+
+		return $start_tag . $reserve( $content, 'TEXT' );
+	}
+
+	/**
+	 * Return the comment when it must survive minification, or an empty string to remove it.
+	 *
+	 * @param string        $comment Full comment markup.
+	 * @param string|null   $body Comment body without delimiters; null for an empty `<!-->` comment.
+	 * @param string        $end Closing delimiter; empty when the comment is never closed.
+	 * @param list<string>  $preserved_comment_markers Lowercase comment bodies to keep.
+	 *
+	 * @return string
+	 */
+	private function filter_comment( string $comment, ?string $body, string $end, array $preserved_comment_markers ): string {
+		// Unclosed comments run to the end of the document; keep them intact.
+		if ( $body !== null && $end === '' ) {
+			return $comment;
+		}
+
+		$body = trim( (string) $body );
+
+		if (
+			in_array( strtolower( $body ), $preserved_comment_markers, true ) ||
+			$this->is_conditional_comment( $body ) ||
+			$this->is_spc_debug_comment( $body )
+		) {
+			return $comment;
+		}
+
+		return '';
+	}
+
+	/**
+	 * Reserve quoted attribute values containing `<` so later passes do not read them as markup.
+	 *
+	 * @param string                                   $tag Tag markup.
+	 * @param callable(string, 'BLOCK'|'TEXT'=):string $reserve Returns the placeholder for reserved content.
+	 *
+	 * @return string
+	 */
+	private function reserve_markup_in_attribute_values( string $tag, callable $reserve ): string {
+		$tag_with_placeholders = preg_replace_callback(
+			'#(=\s*)("[^"]*"|\'[^\']*\')#',
+			function ( array $matches ) use ( $reserve ): string {
+				if ( strpos( $matches[2], '<' ) === false ) {
+					return $matches[0];
+				}
+
+				return $matches[1] . $reserve( $matches[2] );
+			},
+			$tag
+		);
+
+		return $tag_with_placeholders ?? $tag;
 	}
 
 	/**
@@ -270,12 +412,13 @@ class HTML_Minifier {
 	 *
 	 * @param string $html Source HTML.
 	 * @param array<string, string> $protected_blocks Existing placeholders.
+	 * @param 'BLOCK'|'TEXT' $kind BLOCK placeholders are markup tokens for whitespace collapsing; TEXT ones read as text.
 	 *
 	 * @return string
 	 */
-	private function generate_placeholder( string $html, array $protected_blocks ): string {
+	private function generate_placeholder( string $html, array $protected_blocks, string $kind ): string {
 		do {
-			$placeholder = '%%SPC_HTML_MINIFIER_BLOCK_' . md5( uniqid( '', true ) ) . '%%';
+			$placeholder = '%%SPC_HTML_MINIFIER_' . $kind . '_' . md5( uniqid( '', true ) ) . '%%';
 		} while ( strpos( $html, $placeholder ) !== false || isset( $protected_blocks[ $placeholder ] ) );
 
 		return $placeholder;
