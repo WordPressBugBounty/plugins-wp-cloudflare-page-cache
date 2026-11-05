@@ -95,6 +95,7 @@ class ComposerStaticInit2630a01fe967e7d9c986d3b3457f32ba
         'SPC_Pro\\Modules\\Cache_Tags' => __DIR__ . '/../..' . '/pro/Modules/Cache_Tags.php',
         'SPC_Pro\\Modules\\Fallback_Cache' => __DIR__ . '/../..' . '/pro/Modules/Fallback_Cache.php',
         'SPC_Pro\\Modules\\Frontend' => __DIR__ . '/../..' . '/pro/Modules/Frontend.php',
+        'SPC_Pro\\Modules\\HTML_Boundaries' => __DIR__ . '/../..' . '/pro/Modules/HTML_Boundaries.php',
         'SPC_Pro\\Modules\\HTML_Modifier' => __DIR__ . '/../..' . '/pro/Modules/HTML_Modifier.php',
         'SPC_Pro\\Modules\\Nonce_Handler' => __DIR__ . '/../..' . '/pro/Modules/Nonce_Handler.php',
         'SPC_Pro\\Modules\\PageProfiler\\Profile' => __DIR__ . '/../..' . '/pro/Modules/PageProfiler/Profile.php',

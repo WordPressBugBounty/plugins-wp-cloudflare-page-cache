@@ -1,3 +1,8 @@
+#####   Version 5.3.10 (2026-11-04)
+
+- Fixed critical CSS, loader, and preload links breaking pages with tag-like text
+- Updated dependencies
+
 #####   Version 5.3.9 (2026-11-04)
 
 - Fixed the Easy MCP notice visibility in dark mode

@@ -4,7 +4,7 @@ Tags: cache, cloudflare, pagespeed, speed optimization, cdn
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 5.3.9
+Stable tag: 5.3.10
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -195,21 +195,9 @@ Check the FAQ tab in plugin settings first. If needed, enable log mode and send 
 
 == Changelog ==
 
-#####   Version 5.3.9 (2026-11-04)
+#####   Version 5.3.10 (2026-11-04)
 
-- Fixed the Easy MCP notice visibility in dark mode
-- Fixed cron crashes when the background queue met a database deadlock.
-- Fixed disk cache serving HTTP pages to HTTPS visitors.
-- Fixed failed database optimization wrongly showing a success message.
-- Fixed minified pages losing comment-like text inside attribute values
-- Fixed database cleanup skipping items when more than one batch existed.
-- Fixed delayed scripts missing page-ready setup after loading
-- Fixed the toolbar item purging the viewed archive page.
-- Fixed database optimization affecting tables outside the current site.
-- Fixed the preloader requesting sitemap URLs on unintended ports
-- Fixed query-style REST requests receiving cached pages instead of JSON.
-- Fixed Cloudflare edge caching when saved rule used another host
-- Fixed dashboard crash when stored settings were unreadable.
+- Fixed critical CSS, loader, and preload links breaking pages with tag-like text
 - Updated dependencies
 
 

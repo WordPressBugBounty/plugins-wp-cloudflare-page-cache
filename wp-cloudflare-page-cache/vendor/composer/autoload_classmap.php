@@ -70,6 +70,7 @@ return array(
     'SPC_Pro\\Modules\\Cache_Tags' => $baseDir . '/pro/Modules/Cache_Tags.php',
     'SPC_Pro\\Modules\\Fallback_Cache' => $baseDir . '/pro/Modules/Fallback_Cache.php',
     'SPC_Pro\\Modules\\Frontend' => $baseDir . '/pro/Modules/Frontend.php',
+    'SPC_Pro\\Modules\\HTML_Boundaries' => $baseDir . '/pro/Modules/HTML_Boundaries.php',
     'SPC_Pro\\Modules\\HTML_Modifier' => $baseDir . '/pro/Modules/HTML_Modifier.php',
     'SPC_Pro\\Modules\\Nonce_Handler' => $baseDir . '/pro/Modules/Nonce_Handler.php',
     'SPC_Pro\\Modules\\PageProfiler\\Profile' => $baseDir . '/pro/Modules/PageProfiler/Profile.php',

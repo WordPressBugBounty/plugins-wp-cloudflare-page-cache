@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'codeinwp/wp-cloudflare-super-page-cache',
-        'pretty_version' => 'v5.3.9',
-        'version' => '5.3.9.0',
-        'reference' => 'fa46304bf0c737535f3436375760d69638a79baf',
+        'pretty_version' => 'v5.3.10',
+        'version' => '5.3.10.0',
+        'reference' => 'fd1252e21dc4f1cea878d66862b19e0bc74f1e92',
         'type' => 'library',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,18 +11,18 @@
     ),
     'versions' => array(
         'codeinwp/themeisle-sdk' => array(
-            'pretty_version' => '3.3.70',
-            'version' => '3.3.70.0',
-            'reference' => 'b46f386e5cd307b888c5760427ed127a751db18a',
+            'pretty_version' => '3.3.71',
+            'version' => '3.3.71.0',
+            'reference' => 'cd7acfc0b01b8d5712736aa3721d689591ced991',
             'type' => 'library',
             'install_path' => __DIR__ . '/../codeinwp/themeisle-sdk',
             'aliases' => array(),
             'dev_requirement' => false,
         ),
         'codeinwp/wp-cloudflare-super-page-cache' => array(
-            'pretty_version' => 'v5.3.9',
-            'version' => '5.3.9.0',
-            'reference' => 'fa46304bf0c737535f3436375760d69638a79baf',
+            'pretty_version' => 'v5.3.10',
+            'version' => '5.3.10.0',
+            'reference' => 'fd1252e21dc4f1cea878d66862b19e0bc74f1e92',
             'type' => 'library',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
