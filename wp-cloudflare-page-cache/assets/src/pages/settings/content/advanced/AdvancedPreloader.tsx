@@ -10,6 +10,7 @@ import { useSettingsStore } from "@/store/optionsStore";
 import { useAppStore } from "@/store/store";
 import { createInterpolateElement } from "@wordpress/element";
 import { __, sprintf } from "@wordpress/i18n";
+import { docsURL } from "@/lib/docs";
 
 const AdvancedPreloader = () => {
   const { settings, isToggleOn } = useSettingsStore();
@@ -25,7 +26,7 @@ const AdvancedPreloader = () => {
       description: <>
         {__('Automatically visit your pages to build the cache in the background.', 'wp-cloudflare-page-cache')}
         {' '}
-        <ExternalLink url="https://docs.themeisle.com/super-page-cache/how-to-automate-cache-purging-and-preloading-with-super-page-cache">
+        <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/how-to-automate-cache-purging-and-preloading-with-super-page-cache', 'automate-purging-and-preloading', 'settings')}>
           {__('More Info', 'wp-cloudflare-page-cache')}
         </ExternalLink>
       </>,

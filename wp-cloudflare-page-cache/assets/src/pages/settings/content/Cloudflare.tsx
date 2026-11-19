@@ -24,6 +24,7 @@ import Separator from "@/common/Separator";
 import ExternalLink from "@/common/ExternalLink";
 import { spcApi } from "@/lib/api";
 import { toast } from "sonner";
+import { docsURL } from "@/lib/docs";
 
 const CF_AUTH_MODE_OPTIONS = [
   {
@@ -52,7 +53,7 @@ const ConnectionError = () => {
   if (errorMessage === 'permission_error') {
     errorHeader = __('Permission Error:', 'wp-cloudflare-page-cache');
     displayMessage = createInterpolateElement(__('Please make sure you grant the token permissions as outlined in <a>this documentation</a>.', 'wp-cloudflare-page-cache'), {
-      a: <ExternalLink url="https://docs.themeisle.com/article/2077-super-page-cache-cloudflare-permissions" className="underline text-red-700 font-semibold" />
+      a: <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/super-page-cache-cloudflare-permissions', 'cloudflare-permissions', 'settings')} className="underline text-red-700 font-semibold" />
     })
   }
 
@@ -258,7 +259,7 @@ const Cloudflare = () => {
               description: <>
                 {__('Serve cached files from Cloudflare using Cache Rule.', 'wp-cloudflare-page-cache')}
                 {' '}
-                <ExternalLink url="https://docs.themeisle.com/super-page-cache/setting-up-cloudflare-with-super-cache">
+                <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/setting-up-cloudflare-with-super-cache', 'cloudflare-setup', 'settings')}>
                   {__('More Info', 'wp-cloudflare-page-cache')}
                 </ExternalLink>
               </>,

@@ -8,22 +8,30 @@ export type CloudflareAnalyticsData = {
   cachedBytes: number;
 };
 
+/** Live state of this site's Cloudflare Cache Rule; `null` until a check is needed. */
+export type CacheRuleStatus = 'checking' | 'ok' | 'problem' | 'unverified' | null;
+
 type DashboardState = {
   analyticsAvailable: boolean;
   analyticsData: CloudflareAnalyticsData | null;
   loadingAnalytics: boolean;
+  cacheRuleStatus: CacheRuleStatus;
 };
 
 type DashboardAction =
   | { type: "SET_ANALYTICS_AVAILABLE"; payload: boolean }
   | { type: "SET_ANALYTICS_DATA"; payload: CloudflareAnalyticsData | null }
-  | { type: "SET_LOADING_ANALYTICS"; payload: boolean };
+  | { type: "SET_LOADING_ANALYTICS"; payload: boolean }
+  | { type: "SET_CACHE_RULE_STATUS"; payload: CacheRuleStatus };
 
 const initialState: DashboardState = {
   analyticsAvailable: true,
   analyticsData: null,
   loadingAnalytics: false,
+  cacheRuleStatus: null,
 };
+
+const CHECKED_RULE_STATUSES: CacheRuleStatus[] = ['ok', 'problem', 'unverified'];
 
 const dashboardReducer = (state: DashboardState, action: DashboardAction): DashboardState => {
   switch (action.type) {
@@ -33,6 +41,8 @@ const dashboardReducer = (state: DashboardState, action: DashboardAction): Dashb
     return { ...state, analyticsData: action.payload };
   case "SET_LOADING_ANALYTICS":
     return { ...state, loadingAnalytics: action.payload };
+  case "SET_CACHE_RULE_STATUS":
+    return { ...state, cacheRuleStatus: action.payload };
   default:
     return state;
   }
@@ -44,8 +54,27 @@ const DashboardContext = createContext<{
 } | undefined>(undefined);
 
 const DashboardProvider = ({ children }: { children: React.ReactNode }) => {
-  const { cloudflareConnected } = useSettingsStore();
+  const { cloudflareConnected, isToggleOn } = useSettingsStore();
   const [state, dispatch] = useReducer(dashboardReducer, initialState);
+  const cacheRuleCheckNeeded = cloudflareConnected && isToggleOn('enable_cache_rule');
+
+  useEffect(() => {
+    if (!cacheRuleCheckNeeded) {
+      dispatch({ type: "SET_CACHE_RULE_STATUS", payload: null });
+      return;
+    }
+
+    dispatch({ type: "SET_CACHE_RULE_STATUS", payload: 'checking' });
+
+    spcApi.getCloudflareRuleStatus().then((response) => {
+      const status = response.data?.status;
+
+      dispatch({
+        type: "SET_CACHE_RULE_STATUS",
+        payload: response.success && CHECKED_RULE_STATUSES.includes(status) ? status : 'unverified',
+      });
+    });
+  }, [cacheRuleCheckNeeded, dispatch]);
 
   useEffect(() => {
     if (!cloudflareConnected) return;
@@ -88,6 +117,7 @@ const useDashboardStore = () => {
     analyticsAvailable: state.analyticsAvailable,
     analyticsData: state.analyticsData,
     loadingAnalytics: state.loadingAnalytics,
+    cacheRuleStatus: state.cacheRuleStatus,
   };
 };
 

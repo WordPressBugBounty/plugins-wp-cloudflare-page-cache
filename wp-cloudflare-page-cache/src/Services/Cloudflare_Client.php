@@ -218,9 +218,17 @@ class Cloudflare_Client extends Cloudflare_Rule {
 	}
 
 	/**
-	 * Delete the Page Rule.
+	 * Delete the Page Rule, when it is in this zone and targets this site.
+	 *
+	 * A stored ID may belong to another zone or to the site this one was cloned from, so such a
+	 * rule is left in place and reported as deleted, letting the caller clear the ID.
 	 *
 	 * @deprecated - The page rule is not used anymore.
+	 *
+	 * @param string $id    The page rule ID.
+	 * @param string $error The error message.
+	 *
+	 * @return bool False when the rule could not be read or deleted.
 	 */
 	public function delete_page_rule( $id, &$error = '' ) {
 		if ( ! $this->settings_store->is_cloudflare_connected() ) {
@@ -229,13 +237,60 @@ class Cloudflare_Client extends Cloudflare_Rule {
 			return false;
 		}
 
-		$url            = sprintf( 'https://api.cloudflare.com/client/v4/zones/%s/pagerules/%s', $this->settings_store->get_cloudflare_zone_id(), $id );
-		$args           = $this->get_api_auth_args();
+		$url  = sprintf( 'https://api.cloudflare.com/client/v4/zones/%s/pagerules/%s', $this->settings_store->get_cloudflare_zone_id(), $id );
+		$args = $this->get_api_auth_args();
+
+		$response = wp_safe_remote_get( $url, $args );
+
+		if ( 404 === wp_remote_retrieve_response_code( $response ) ) {
+			return true;
+		}
+
+		if ( ! $this->is_success_api_response( $response, 'get_page_rule', $error ) ) {
+			return false;
+		}
+
+		$target = $this->get_page_rule_target( $response );
+
+		if ( '' === $target ) {
+			$error = __( 'Invalid response data', 'wp-cloudflare-page-cache' );
+
+			return false;
+		}
+
+		if ( ! in_array( $target, [ $this->normalize_site_url( Helpers::get_home_url() ), $this->normalize_site_url( admin_url() ) ], true ) ) {
+			$this->log( 'delete_page_rule', sprintf( 'Page rule %s does not target this site, not deleted.', $id ) );
+
+			return true;
+		}
+
 		$args['method'] = 'DELETE';
 
 		$response = wp_remote_post( $url, $args );
 
 		return $this->is_success_api_response( $response, 'delete_page_rule', $error );
+	}
+
+	/**
+	 * Get the normalized URL a page rule response targets.
+	 *
+	 * @param array<string, mixed>|\WP_Error $response The page rule GET response.
+	 *
+	 * @return string Empty when the response has no readable URL target.
+	 */
+	private function get_page_rule_target( $response ): string {
+		$page_rule = json_decode( wp_remote_retrieve_body( $response ), true );
+		$value     = is_array( $page_rule ) ? ( $page_rule['result']['targets'][0]['constraint']['value'] ?? '' ) : '';
+
+		if ( ! is_string( $value ) || '' === $value ) {
+			return '';
+		}
+
+		if ( strpos( $value, '://' ) === false ) {
+			$value = 'http://' . $value;
+		}
+
+		return $this->normalize_site_url( rtrim( $value, '*' ) );
 	}
 
 	/**

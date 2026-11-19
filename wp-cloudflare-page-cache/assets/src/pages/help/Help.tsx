@@ -8,13 +8,14 @@ import { __ } from "@wordpress/i18n";
 import { ExternalLink } from "lucide-react";
 import { BrowseDocsCTA, DocumentationCategories, GetHelp, Hero, PopularArticles, SupportChannels } from "./components";
 import BlackFridayBanner from "@/common/BlackFridayBanner";
+import { docsURL } from "@/lib/docs";
 
 const Help = () => {
   return (
     <PageWrap>
       <Header>
         <HeaderRight>
-          <Button href={LINKS.DOCS} target="_blank" variant="link" size="sm" className="text-orange-600 hover:text-orange-700 dark:text-orange-500 dark:hover:text-orange-400">
+          <Button href={docsURL(LINKS.DOCS, 'help-header', 'help')} target="_blank" variant="link" size="sm" className="text-orange-600 hover:text-orange-700 dark:text-orange-500 dark:hover:text-orange-400">
             <ExternalLink />
             {__('Full Documentation', 'wp-cloudflare-page-cache')}
           </Button>

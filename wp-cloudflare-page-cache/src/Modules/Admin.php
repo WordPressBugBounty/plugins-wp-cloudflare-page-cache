@@ -420,7 +420,7 @@ class Admin implements Module_Interface {
 	private function should_skip_custom_assets(): bool {
 		$screen = ( is_admin() && function_exists( 'get_current_screen' ) ) ? get_current_screen() : false;
 
-		$page_action = $_GET['action'] ?? false;
+		$page_action = isset( $_GET['action'] ) && is_string( $_GET['action'] ) ? $_GET['action'] : '';
 
 		$on_oxygen_ct_builder_page = isset( $_GET['ct_builder'] ) && $_GET['ct_builder'] === 'true';
 		$on_oxygen_builder_page    = ( substr( $page_action, 0, strlen( 'oxy_render' ) ) === 'oxy_render' );

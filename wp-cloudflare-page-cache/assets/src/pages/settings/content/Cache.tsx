@@ -8,6 +8,7 @@ import ControlsGroup from "@/pages/settings/controls/ControlsGroup";
 import { useSettingsStore } from "@/store/optionsStore";
 import { useAppStore } from "@/store/store";
 import { __ } from "@wordpress/i18n";
+import { docsURL } from "@/lib/docs";
 
 const Cache = () => {
   const { wpConfigWritable, wpContentWritable, i18n } = window.SPCDash;
@@ -24,7 +25,7 @@ const Cache = () => {
       description: <>
         {__('Dramatically improves page loading speed by storing cached pages on your server.', 'wp-cloudflare-page-cache')}
         {' '}
-        <ExternalLink url="https://docs.themeisle.com/super-page-cache/how-to-enable-page-caching-for-the-first-time">
+        <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/how-to-enable-page-caching-for-the-first-time', 'enable-caching-first-time', 'settings')}>
           {__('More Info', 'wp-cloudflare-page-cache')}
         </ExternalLink>
       </>,

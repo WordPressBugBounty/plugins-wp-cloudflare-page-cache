@@ -327,6 +327,18 @@ class Rest_Server implements Module_Interface {
 
 		register_rest_route(
 			self::REST_NAMESPACE,
+			'/cloudflare/rule-status',
+			[
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => [ $this, 'cloudflare_rule_status' ],
+				'permission_callback' => function () {
+					return current_user_can( 'manage_options' );
+				},
+			]
+		);
+
+		register_rest_route(
+			self::REST_NAMESPACE,
 			'/cloudflare/repair-rule',
 			[
 				'methods'             => WP_REST_Server::READABLE,
@@ -885,8 +897,12 @@ class Rest_Server implements Module_Interface {
 		// Purge all caches and prevent preloader to start
 		Cache_Controller::purge_all( true, false, true );
 
-		// Reset old browser cache TTL
-		$cloudflare_handler->change_browser_cache_ttl( $settings->get( Constants::SETTING_OLD_BC_TTL ), $error );
+		// Reset old browser cache TTL, unless the zone already has it.
+		$old_bc_ttl = (int) $settings->get( Constants::SETTING_OLD_BC_TTL, 0 );
+
+		if ( $old_bc_ttl !== 0 && ( new Cloudflare_Client() )->get_current_browser_cache_ttl() !== $old_bc_ttl ) {
+			$cloudflare_handler->change_browser_cache_ttl( $old_bc_ttl, $error );
+		}
 
 		// Delete the page rule
 		$page_rule_id = $settings->get( Constants::RULE_ID_PAGE );
@@ -1273,7 +1289,19 @@ class Rest_Server implements Module_Interface {
 			// Final save
 			$settings->save();
 
+			$warning = '';
+
+			$cache_rule_error = '';
+
+			// A kept zone may hold another site's or account's rule, so the connection is not proof of edge caching.
+			if ( ! ( new Cloudflare_Integration() )->ensure_enabled_cache_rule( $cache_rule_error ) ) {
+				Logger::log( 'cloudflare::cloudflare_connect', 'Failed to provision the cache rule after connecting to Cloudflare: ' . $cache_rule_error );
+
+				$warning = __( 'Cloudflare connected, but Edge Caching could not be enabled. Check your Cloudflare permissions and try again.', 'wp-cloudflare-page-cache' );
+			}
+
 			$response_data = [
+				'warning'   => $warning,
 				'auth_mode' => $auth_mode,
 				'settings'  => $this->get_safe_settings_payload(),
 				'meta'      => $this->get_dashboard_state_payload(),
@@ -1530,6 +1558,24 @@ class Rest_Server implements Module_Interface {
 		return $this->data_response(
 			$analytics
 		);
+	}
+
+	/**
+	 * Report whether this site's Cache Rule is active in the selected zone, read live from Cloudflare.
+	 *
+	 * @return WP_REST_Response Data: `{status: 'ok'|'problem'|'unverified'|'disabled', message: string}`.
+	 */
+	public function cloudflare_rule_status(): WP_REST_Response {
+		if ( ! Cache_Tester::is_cloudflare_cache_enabled() ) {
+			return $this->data_response(
+				[
+					'status'  => 'disabled',
+					'message' => '',
+				]
+			);
+		}
+
+		return $this->data_response( Cache_Tester::get_cache_rule_status() );
 	}
 
 	/**

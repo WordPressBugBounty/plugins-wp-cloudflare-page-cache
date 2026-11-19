@@ -741,7 +741,7 @@ class Abilities implements Module_Interface {
 			'provider'       => [
 				'connected'                   => (bool) $settings->is_cloudflare_connected(),
 				'api_enabled'                 => (bool) $cloudflare->is_enabled(),
-				'cache_rule_configured'       => (bool) $cloudflare->has_cache_rule(),
+				'cache_rule_configured'       => $cloudflare->has_active_cache_rule(),
 				'cache_enabled'               => $settings->is_cache_enabled(),
 				'disk_cache_enabled'          => (bool) $settings->get( Constants::SETTING_ENABLE_FALLBACK_CACHE ),
 				'cache_engine_operational'    => $settings->is_cache_engine_operational( null, $write_failed ),

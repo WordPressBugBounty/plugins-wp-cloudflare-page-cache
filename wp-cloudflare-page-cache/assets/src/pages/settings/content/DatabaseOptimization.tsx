@@ -14,6 +14,7 @@ import { Play } from "lucide-react";
 import { toast } from "sonner";
 import BaseControl from "../controls/BaseControl";
 import ControlsGroup from "../controls/ControlsGroup";
+import { docsURL } from "@/lib/docs";
 
 type DatabaseOptimizationCounts = Record<string, number>;
 type DatabaseOptimizationAction = {
@@ -82,7 +83,7 @@ export const DatabaseOptimization = () => {
       description: <>
         {__('Optimize your database by removing unnecessary data, such as post revisions, auto-draft posts, trashed posts, spam comments, and transients.', 'wp-cloudflare-page-cache')}
         {' '}
-        <ExternalLink url="https://docs.themeisle.com/super-page-cache/database-optimization">
+        <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/database-optimization', 'database-optimization', 'settings')}>
           {__('More Info', 'wp-cloudflare-page-cache')}
         </ExternalLink>
       </>,

@@ -2,6 +2,7 @@ import { BookOpen, ExternalLink } from "lucide-react";
 import { __ } from "@wordpress/i18n";
 import Button from "@/components/Button";
 import { LINKS } from "@/lib/constants";
+import { docsURL } from "@/lib/docs";
 
 const { help } = window.SPCDash;
 
@@ -22,7 +23,7 @@ const BrowseDocsCTA = () => {
         {__('Setup guides, troubleshooting, and best practices live in our documentation site.', 'wp-cloudflare-page-cache')}
       </p>
 
-      <Button variant="orange" size="lg" href={LINKS.DOCS} target="_blank">
+      <Button variant="orange" size="lg" href={docsURL(LINKS.DOCS, 'browse-docs', 'help')} target="_blank">
         <ExternalLink />
         {__('Open Documentation', 'wp-cloudflare-page-cache')}
       </Button>

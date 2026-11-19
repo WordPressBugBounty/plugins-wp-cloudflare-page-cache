@@ -574,6 +574,10 @@ class Third_Party_Integrations implements Module_Interface {
 			return;
 		}
 
+		if ( ! Cache_Invalidation_Hooks::is_purgeable_post( $product_id ) ) {
+			return;
+		}
+
 		$urls = [];
 
 		if ( function_exists( 'wc_get_page_id' ) ) {
@@ -601,6 +605,10 @@ class Third_Party_Integrations implements Module_Interface {
 
 		$urls = [];
 		foreach ( $product_id_list as $product_id ) {
+			if ( ! Cache_Invalidation_Hooks::is_purgeable_post( (int) $product_id ) ) {
+				continue;
+			}
+
 			$single_url = get_permalink( $product_id );
 
 			if ( $single_url !== false ) {

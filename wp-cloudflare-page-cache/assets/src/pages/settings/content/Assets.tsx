@@ -8,6 +8,7 @@ import { useAppStore } from "@/store/store";
 import { __ } from "@wordpress/i18n";
 import Button from "@/components/Button";
 import { spcApi } from "@/lib/api";
+import { docsURL } from "@/lib/docs";
 
 const Assets = () => {
   const { i18n, homeURL } = window.SPCDash;
@@ -38,7 +39,7 @@ const Assets = () => {
       description: <>
         {__('Deferring JavaScript eliminates render-blocking JS on your site and can improve load time.', 'wp-cloudflare-page-cache')}
         {' '}
-        <ExternalLink url="https://docs.themeisle.com/article/2058-defer-js">
+        <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/defer-js', 'defer-js', 'settings')}>
           {__('More Info', 'wp-cloudflare-page-cache')}
         </ExternalLink>
       </>,
@@ -52,7 +53,7 @@ const Assets = () => {
       description: <>
         {__('It makes the website faster by waiting to load JavaScript files until the user interacts with the page, like scrolling or clicking.', 'wp-cloudflare-page-cache')}
         {' '}
-        <ExternalLink url="https://docs.themeisle.com/article/2057-delay-js">
+        <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/delay-js', 'delay-js', 'settings')}>
           {__('More Info', 'wp-cloudflare-page-cache')}
         </ExternalLink>
       </>,
@@ -88,7 +89,7 @@ const Assets = () => {
         description: <>
           {__('Make your pages load faster by keeping only the CSS that’s actually needed. The plugin automatically checks which styles are used on each page and rebuilds the cache so future visitors get a lighter, faster version.', 'wp-cloudflare-page-cache')}
           {' '}
-          <ExternalLink url="https://docs.themeisle.com/article/2367-css-optimizations">
+          <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/css-optimizations', 'css-optimizations', 'settings')}>
             {__('More Info', 'wp-cloudflare-page-cache')}
           </ExternalLink>
         </>,
@@ -124,7 +125,7 @@ const Assets = () => {
         description: <>
           {__('Combine multiple Google Fonts requests, add preconnect hints, and preload the optimized font stylesheet for faster rendering.', 'wp-cloudflare-page-cache')}
           {' '}
-          <ExternalLink url="https://docs.themeisle.com/super-page-cache/fonts-optimization-in-spc">
+          <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/fonts-optimization-in-spc', 'fonts-optimization', 'settings')}>
             {__('More Info', 'wp-cloudflare-page-cache')}
           </ExternalLink>
         </>,
@@ -136,7 +137,7 @@ const Assets = () => {
         description: <>
           {__('Download and load Google Fonts from your server instead of Google\'s servers.', 'wp-cloudflare-page-cache')}
           {' '}
-          <ExternalLink url="https://docs.themeisle.com/super-page-cache/fonts-optimization-in-spc#2-local-google-fonts-self-host">
+          <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/fonts-optimization-in-spc#2-local-google-fonts-self-host', 'local-google-fonts-self-host', 'settings')}>
             {__('More Info', 'wp-cloudflare-page-cache')}
           </ExternalLink>
         </>,
@@ -150,7 +151,7 @@ const Assets = () => {
         description: <>
           {__('Control CSS & JavaScript loading based on specific contexts.', 'wp-cloudflare-page-cache')}
           {' '}
-          <ExternalLink url="https://docs.themeisle.com/super-page-cache/how-to-use-the-asset-manager">
+          <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/how-to-use-the-asset-manager', 'asset-manager', 'settings')}>
             {__('More Info', 'wp-cloudflare-page-cache')}
           </ExternalLink>
         </>,

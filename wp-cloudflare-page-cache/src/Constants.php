@@ -116,8 +116,9 @@ class Constants {
 	public const RULE_ID_BYPASS_BACKEND = 'cf_bypass_backend_page_rule_id';
 	public const RULE_ID_PAGE           = 'cf_page_rule_id';
 
-	public const RULE_ID_CACHE    = 'cf_cache_settings_ruleset_rule_id';
-	public const RULESET_ID_CACHE = 'cf_cache_settings_ruleset_id';
+	public const RULE_ID_CACHE      = 'cf_cache_settings_ruleset_rule_id';
+	public const RULESET_ID_CACHE   = 'cf_cache_settings_ruleset_id';
+	public const RULE_ZONE_ID_CACHE = 'cf_cache_settings_zone_id';
 
 
 	public const SETTING_CF_CACHE_ENABLED = 'cf_cache_enabled';
@@ -679,6 +680,8 @@ class Constants {
 	];
 
 	public const KEY_RULE_UPDATE_FAILED          = 'cf_rule_update_failed';
+	public const RULE_UPDATE_FAILED_READ         = 'ruleset_read';
+	public const RULE_UPDATE_FAILED_CACHE        = 'cache_rule';
 	public const KEY_ADVANCED_CACHE_WRITE_FAILED = 'swcfpc_advanced_cache_write_failed';
 
 	public const PRELOAD_EXCLUDED_POST_TYPES = [

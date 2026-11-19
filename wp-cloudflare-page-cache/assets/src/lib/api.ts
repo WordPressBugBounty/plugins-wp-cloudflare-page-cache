@@ -191,6 +191,12 @@ class SPCApi {
     });
   }
 
+  async getCloudflareRuleStatus(): Promise<ApiResponse> {
+    return this.makeRequest('/cloudflare/rule-status', {
+      method: 'GET',
+    });
+  }
+
   async repairCloudflareRule(): Promise<ApiResponse> {
     return this.makeRequest('/cloudflare/repair-rule', {
       method: 'GET',

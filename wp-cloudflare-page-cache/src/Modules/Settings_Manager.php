@@ -299,12 +299,14 @@ class Settings_Manager implements Module_Interface {
 			'default' => 0,
 		],
 		Constants::SETTING_BYPASS_SITEMAP               => [
-			'type'    => self::SETTING_TYPE_BOOLEAN,
-			'default' => 1,
+			'type'       => self::SETTING_TYPE_BOOLEAN,
+			'sync_rules' => true,
+			'default'    => 1,
 		],
 		Constants::SETTING_BYPASS_ROBOTS_TXT            => [
-			'type'    => self::SETTING_TYPE_BOOLEAN,
-			'default' => 1,
+			'type'       => self::SETTING_TYPE_BOOLEAN,
+			'sync_rules' => true,
+			'default'    => 1,
 		],
 		Constants::SETTING_POSTS_PER_PAGE               => [
 			'type'    => self::SETTING_TYPE_INTEGER,
@@ -440,6 +442,10 @@ class Settings_Manager implements Module_Interface {
 			'type'    => self::SETTING_TYPE_TEXT,
 			'default' => '',
 		],
+		Constants::RULE_ZONE_ID_CACHE                   => [
+			'type'    => self::SETTING_TYPE_TEXT,
+			'default' => '',
+		],
 		Constants::SETTING_OLD_BC_TTL                   => [
 			'type'    => self::SETTING_TYPE_INTEGER,
 			'default' => 0,
@@ -534,6 +540,21 @@ class Settings_Manager implements Module_Interface {
 	}
 
 	/**
+	 * Update the Cloudflare Cache Rule when any of the changed settings feed its expression.
+	 *
+	 * @param list<string> $changed_keys Setting keys whose stored value changed.
+	 *
+	 * @return void
+	 */
+	public function sync_cache_rule_for( array $changed_keys ): void {
+		$update_rules_fields = array_keys( $this->get_fields( [ 'sync_rules' => true ] ) );
+
+		if ( count( array_intersect( $changed_keys, $update_rules_fields ) ) > 0 ) {
+			( new Cloudflare_Integration() )->update_cache_rule_if_diff();
+		}
+	}
+
+	/**
 	 * Save additional settings.
 	 *
 	 * @param array{key: string, value: mixed} $settings_data An associative array of settings data.
@@ -594,12 +615,9 @@ class Settings_Manager implements Module_Interface {
 		do_action( 'spc_after_settings_update' );
 
 		// any of the changed settings keys have a bust_cache
-		$bust_cache_fields   = array_keys( $this->get_fields( [ 'bust_cache' => true ] ) );
-		$update_rules_fields = array_keys( $this->get_fields( [ 'sync_rules' => true ] ) );
+		$bust_cache_fields = array_keys( $this->get_fields( [ 'bust_cache' => true ] ) );
 
-		if ( count( array_intersect( $changed, $update_rules_fields ) ) > 0 ) {
-			( new Cloudflare_Integration() )->update_cache_rule_if_diff();
-		}
+		$this->sync_cache_rule_for( $changed );
 
 		if ( count( array_intersect( $changed, $bust_cache_fields ) ) > 0 ) {
 			Cache_Controller::purge_all( false, false, true );
@@ -825,13 +843,9 @@ class Settings_Manager implements Module_Interface {
 		}
 
 		if ( $settings->get( Constants::ENABLE_CACHE_RULE ) ) {
-			$cloudflare_handler->pull_existing_cache_rule();
+			$cloudflare_handler->ensure_cache_rule( $error );
 
 			$settings->refresh();
-
-			if ( empty( $settings->get( Constants::RULE_ID_CACHE ) ) ) {
-				$cloudflare_handler->enable_page_cache( $error );
-			}
 		} else {
 			$cloudflare_handler->delete_cache_rule( $error );
 			$cloudflare_handler->delete_legacy_page_rules( $error );

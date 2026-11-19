@@ -92,7 +92,7 @@ class WP_CLI extends \WP_CLI_Command implements Module_Interface {
 			'cloudflare_auth_mode'                  => $this->get_auth_mode_label( $settings->get_cloudflare_auth_mode() ),
 			'cloudflare_zone_selected'              => '' !== (string) $settings->get_cloudflare_zone_id(),
 			'cloudflare_zone_candidates'            => is_array( $zone_list ) ? count( $zone_list ) : 0,
-			'cache_rule_configured'                 => $cloudflare->has_cache_rule(),
+			'cache_rule_configured'                 => $cloudflare->has_active_cache_rule(),
 			'page_cache_enabled'                    => $settings->is_cache_enabled(),
 			'fallback_cache_enabled'                => (bool) $settings->get( Constants::SETTING_ENABLE_FALLBACK_CACHE ),
 			'fallback_cache_active'                 => $fallback_active,
@@ -159,12 +159,7 @@ class WP_CLI extends \WP_CLI_Command implements Module_Interface {
 				'type'    => 'config',
 				'details' => $zone_selected ? 'A Cloudflare zone is selected.' : 'No Cloudflare zone is selected.',
 			],
-			[
-				'check'   => 'cache_rule',
-				'status'  => $cloudflare->has_cache_rule() ? 'pass' : 'warn',
-				'type'    => 'config',
-				'details' => $cloudflare->has_cache_rule() ? 'A Cloudflare cache rule is configured.' : 'No Cloudflare cache rule is configured.',
-			],
+			$this->build_cache_rule_check( $cloudflare ),
 			[
 				'check'   => 'page_cache',
 				'status'  => $settings->is_cache_enabled() ? 'pass' : 'warn',
@@ -304,6 +299,24 @@ class WP_CLI extends \WP_CLI_Command implements Module_Interface {
 		}
 
 		return $drop_in_exists && SWCFPC_VERSION === $active_version && $wp_cache_enabled;
+	}
+
+	/**
+	 * Build the doctor row for this site's Cache Rule, confirmed live in Cloudflare.
+	 *
+	 * @param Cloudflare_Integration $cloudflare Cloudflare integration.
+	 *
+	 * @return array{check: 'cache_rule', status: 'pass'|'warn', type: 'config', details: string}
+	 */
+	private function build_cache_rule_check( Cloudflare_Integration $cloudflare ): array {
+		$problem = $cloudflare->has_cache_rule() ? Cache_Tester::get_cache_rule_problem() : 'No Cloudflare cache rule is configured.';
+
+		return [
+			'check'   => 'cache_rule',
+			'status'  => '' === $problem ? 'pass' : 'warn',
+			'type'    => 'config',
+			'details' => '' === $problem ? 'A Cloudflare cache rule is configured.' : $problem,
+		];
 	}
 
 	/**
@@ -520,6 +533,12 @@ class WP_CLI extends \WP_CLI_Command implements Module_Interface {
 
 			\WP_CLI::error( $error );
 
+		}
+
+		$rule_problem = Cache_Tester::is_cloudflare_cache_enabled() ? Cache_Tester::get_cache_rule_problem() : '';
+
+		if ( '' !== $rule_problem ) {
+			\WP_CLI::error( $rule_problem );
 		}
 
 		\WP_CLI::success( __( 'Page caching is working properly', 'wp-cloudflare-page-cache' ) );

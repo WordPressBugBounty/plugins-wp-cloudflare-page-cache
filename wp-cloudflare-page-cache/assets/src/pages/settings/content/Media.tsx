@@ -7,6 +7,7 @@ import { useSettingsStore } from "@/store/optionsStore";
 import { __ } from "@wordpress/i18n";
 import { InfoIcon } from "lucide-react";
 import { ImageOptimization } from "./ImageOptimization";
+import { docsURL } from "@/lib/docs";
 const Media = () => {
 
   const { i18n, isPro } = window.SPCDash;
@@ -19,7 +20,7 @@ const Media = () => {
       description: <>
         {__('Uses the browser\'s built-in lazy loading attribute to defer offscreen images without any custom JavaScript.', 'wp-cloudflare-page-cache')}
         {' '}
-        <ExternalLink url="https://docs.themeisle.com/super-page-cache/native-lazyloading-vs-spc-lazyloading">
+        <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/native-lazyloading-vs-spc-lazyloading', 'native-vs-spc-lazyloading', 'settings')}>
           {__('More Info', 'wp-cloudflare-page-cache')}
         </ExternalLink>
       </>,
@@ -32,7 +33,7 @@ const Media = () => {
       description: <>
         {__('Disables native lazy-loading and uses a custom solution for better control over image loading, potentially improving performance.', 'wp-cloudflare-page-cache')}
 
-        <ExternalLink url="https://docs.themeisle.com/super-page-cache/seting-up-lazy-loading">
+        <ExternalLink url={docsURL('https://docs.themeisle.com/super-page-cache/seting-up-lazy-loading', 'lazy-loading', 'settings')}>
           {__('More Info', 'wp-cloudflare-page-cache')}
         </ExternalLink>
       </>,

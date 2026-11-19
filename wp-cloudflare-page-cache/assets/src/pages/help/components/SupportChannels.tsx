@@ -5,6 +5,7 @@ import { useAppStore } from "@/store/store";
 import Badge from "@/components/Badge";
 import { LINKS } from "@/lib/constants";
 import { ComponentType } from "react";
+import { docsURL } from "@/lib/docs";
 
 const SupportChannels = () => {
   const { validPro } = useAppStore();
@@ -27,7 +28,7 @@ const SupportChannels = () => {
       title: __('Documentation', 'wp-cloudflare-page-cache'),
       description: __('Complete guides and references', 'wp-cloudflare-page-cache'),
       cta: __('Browse Documentation', 'wp-cloudflare-page-cache'),
-      url: LINKS.DOCS,
+      url: docsURL(LINKS.DOCS, 'support-channels', 'help'),
       icon: BookOpen,
     },
     {

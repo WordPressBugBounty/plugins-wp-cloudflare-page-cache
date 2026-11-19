@@ -78,7 +78,7 @@ const LICENSE_ACTIONS = {
 const LINKS = {
   STORE: 'https://store.themeisle.com',
   SUGGEST_FEATURE: 'https://store.themeisle.com/suggest-a-feature',
-  DOCS: 'https://docs.themeisle.com/collection/2199-super-page-cache',
+  DOCS: 'https://docs.themeisle.com/super-page-cache/',
   WPORG_FORUM: 'https://wordpress.org/support/plugin/wp-cloudflare-page-cache',
   YOUTUBE_PLAYLIST: 'https://youtube.com/playlist?list=PLmRasCVwuvpSJuwaV7kDiuXhxl08zbZr5&si=jeVnA7W6rNnGm7vL',
   DIRECT_SUPPORT: window.SPCDash?.directSupportURL,

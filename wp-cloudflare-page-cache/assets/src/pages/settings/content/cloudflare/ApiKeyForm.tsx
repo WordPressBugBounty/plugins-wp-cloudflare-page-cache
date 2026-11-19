@@ -12,6 +12,7 @@ import { useConnectionStore } from "./connectionStore";
 import { useState } from "@wordpress/element";
 import { __ } from "@wordpress/i18n";
 import { Globe } from "lucide-react";
+import { toast } from "sonner";
 
 const ApiKeyForm = () => {
   const { setErrorMessage } = useConnectionStore();
@@ -48,6 +49,10 @@ const ApiKeyForm = () => {
 
     if (response.success) {
       updateSettings(response.data.settings, response.data.meta);
+
+      if (response.data.warning) {
+        toast.error(response.data.warning);
+      }
 
       return;
     }

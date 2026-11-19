@@ -815,8 +815,7 @@ class Cache_Controller implements Module_Interface {
 
 		$return_array = [ 'status' => 'ok' ];
 
-		$data = stripslashes( $_POST['data'] );
-		$data = json_decode( $data, true );
+		$data = self::decode_single_purge_request( $_POST['data'] ?? null );
 
 		if ( ! Helpers::can_current_user_purge_cache() ) {
 			$return_array['status'] = 'error';
@@ -824,7 +823,24 @@ class Cache_Controller implements Module_Interface {
 			die( wp_json_encode( $return_array ) );
 		}
 
-		die( wp_json_encode( $this->purge_single( is_array( $data ) ? $data : [] ) ) );
+		die( wp_json_encode( $this->purge_single( $data ) ) );
+	}
+
+	/**
+	 * Decode the slashed JSON `data` field of a single-page purge request.
+	 *
+	 * @param mixed $raw_data The raw request field, null when it is missing.
+	 *
+	 * @return array<string, mixed> Empty unless the field is a string that decodes to an array.
+	 */
+	private static function decode_single_purge_request( $raw_data ): array {
+		if ( ! is_string( $raw_data ) ) {
+			return [];
+		}
+
+		$data = json_decode( wp_unslash( $raw_data ), true );
+
+		return is_array( $data ) ? $data : [];
 	}
 
 	/**

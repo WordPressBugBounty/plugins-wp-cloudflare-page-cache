@@ -43,6 +43,13 @@ abstract class Cloudflare_Rule {
 	protected $cached_ruleset = [];
 
 	/**
+	 * Whether the last ruleset request found no ruleset for this phase in the zone.
+	 *
+	 * @var bool
+	 */
+	protected $ruleset_missing = false;
+
+	/**
 	 * The ruleset ID.
 	 *
 	 * @var string
@@ -173,6 +180,8 @@ abstract class Cloudflare_Rule {
 		$args     = $this->get_api_auth_args();
 		$response = wp_safe_remote_get( $url, $args );
 
+		$this->ruleset_missing = 404 === wp_remote_retrieve_response_code( $response );
+
 		if ( ! $this->is_success_api_response( $response, 'get_ruleset', $error ) ) {
 			return [];
 		}
@@ -189,7 +198,18 @@ abstract class Cloudflare_Rule {
 	}
 
 	/**
-	 * Get the ruleset ID.
+	 * Whether the last ruleset request found no ruleset, as opposed to failing to read it.
+	 *
+	 * @return bool
+	 */
+	public function is_ruleset_missing(): bool {
+		return $this->ruleset_missing;
+	}
+
+	/**
+	 * Get the ID of the current zone's live ruleset.
+	 *
+	 * The stored ID alone is not trusted: it may belong to a previously selected zone.
 	 *
 	 * @return string
 	 */
@@ -198,10 +218,6 @@ abstract class Cloudflare_Rule {
 			$error = __( 'No zone ID is available to use.', 'wp-cloudflare-page-cache' );
 
 			return '';
-		}
-
-		if ( ! empty( $this->ruleset_id ) ) {
-			return $this->ruleset_id;
 		}
 
 		$ruleset = $this->get_ruleset( $error );
@@ -533,7 +549,10 @@ abstract class Cloudflare_Rule {
 				$error = implode( ' - ', $errors );
 			}
 
-			return isset( $json['success'] ) && $json['success'] === true;
+			$response_code = (int) wp_remote_retrieve_response_code( $response );
+
+			// An error status fails even when the body claims success.
+			return isset( $json['success'] ) && $json['success'] === true && $response_code >= 200 && $response_code < 300;
 		} catch ( \Exception $e ) {
 			$this->log( $origin, sprintf( 'Error: %s', $e->getMessage() ) );
 
@@ -689,7 +708,7 @@ abstract class Cloudflare_Rule {
 	 *
 	 * @return string Empty when the URL has no host.
 	 */
-	private function normalize_site_url( string $url ): string {
+	protected function normalize_site_url( string $url ): string {
 		$parts = wp_parse_url( trim( $url ) );
 
 		if ( empty( $parts['host'] ) ) {

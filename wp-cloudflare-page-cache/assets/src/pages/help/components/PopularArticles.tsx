@@ -1,5 +1,6 @@
 import { ChevronRight, Star } from "lucide-react";
 import { __, sprintf } from "@wordpress/i18n";
+import { docsURL } from "@/lib/docs";
 
 const { help } = window.SPCDash;
 
@@ -18,7 +19,7 @@ const PopularArticles = () => {
       </div>
       <div className="grid md:grid-cols-2 gap-4">
         {articles.map((article, index) => (
-          <a href={article.url} target="_blank" className="group bg-card rounded-lg border p-5 hover:shadow-md transition-shadow cursor-pointer" key={index} rel="noreferrer">
+          <a href={docsURL(article.url, 'popular-articles', 'help')} target="_blank" className="group bg-card rounded-lg border p-5 hover:shadow-md transition-shadow cursor-pointer" key={index} rel="noreferrer">
             <h4 className="font-medium text-foreground mb-2">{article.title}</h4>
             <p className="text-sm text-muted-foreground mb-3">{article.content}</p>
             <div className="flex items-center justify-between">

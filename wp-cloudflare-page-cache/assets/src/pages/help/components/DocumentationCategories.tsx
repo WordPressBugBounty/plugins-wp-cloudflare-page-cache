@@ -1,6 +1,7 @@
 import { ChevronRight, Database, Globe, Rocket, Settings, Shield, Wrench } from "lucide-react";
 import { __, sprintf } from "@wordpress/i18n";
 import { cn } from "@/lib/utils";
+import { docsURL } from "@/lib/docs";
 
 const { help } = window.SPCDash;
 
@@ -40,7 +41,7 @@ const DocumentationCategories = () => {
           const Icon = iconMap[category.icon as keyof typeof iconMap] || Settings;
 
           return (
-            <a href={category.url} target="_blank" className="group bg-card rounded-lg border p-5 hover:shadow-md transition-shadow cursor-pointer" key={index} rel="noreferrer">
+            <a href={docsURL(category.url, 'doc-categories', 'help')} target="_blank" className="group bg-card rounded-lg border p-5 hover:shadow-md transition-shadow cursor-pointer" key={index} rel="noreferrer">
               <div className={cn("w-10 h-10 rounded-lg flex items-center justify-center mb-4", colors[index % colors.length])}>
                 <Icon className="w-5 h-5" />
               </div>

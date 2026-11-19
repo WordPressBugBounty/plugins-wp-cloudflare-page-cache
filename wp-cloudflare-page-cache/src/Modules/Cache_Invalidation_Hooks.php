@@ -36,6 +36,21 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 	 */
 	private static $comment_count_post = '';
 
+	/**
+	 * Status before trashing of each post being deleted, by {@see self::purged_post_key()}. Core
+	 * deletes it right after `before_delete_post`, before the post's comments and the post itself.
+	 *
+	 * @var array<string, string>
+	 */
+	private static $deleted_posts_trash_status = [];
+
+	/**
+	 * Post of each revision being deleted, both by {@see self::purged_post_key()}.
+	 *
+	 * @var array<string, string>
+	 */
+	private static $deleted_revisions_posts = [];
+
 	public function init() {
 		// Programmatic purge entry point used by 3rd-party code.
 		add_action( 'swcfpc_purge_cache', [ $this, 'purge_cache_programmatically' ], PHP_INT_MAX, 1 );
@@ -81,6 +96,9 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 		// still read post data (`deleted_post` fires after deletion and has no
 		// way to look up the author / terms / type).
 		add_action( 'before_delete_post', [ $this, 'purge_tags_before_delete_post' ], PHP_INT_MAX, 1 );
+		add_action( 'before_delete_post', [ $this, 'note_deleted_revision' ], PHP_INT_MAX, 1 );
+		add_filter( 'delete_post_metadata', [ $this, 'keep_trash_meta_of_revision_post' ], PHP_INT_MAX, 3 );
+		add_action( 'after_delete_post', [ $this, 'forget_deleted_post' ], PHP_INT_MAX, 1 );
 
 		add_action( 'transition_post_status', [ $this, 'purge_cache_when_post_is_published' ], PHP_INT_MAX, 3 );
 	}
@@ -118,6 +136,10 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 		$current_action = function_exists( 'current_action' ) ? current_action() : '';
 		$post_id        = (int) $comment->comment_post_ID;
 
+		if ( ! self::is_purgeable_post( $post_id ) ) {
+			return;
+		}
+
 		Cache_Controller::purge_urls( [ get_permalink( $post_id ) ] );
 		self::dispatch_post_tag_purge( $post_id, [ 'scope' => 'comment' ] );
 
@@ -142,6 +164,10 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 		$current_action = function_exists( 'current_action' ) ? current_action() : '';
 		$post_id        = (int) $commentdata['comment_post_ID'];
 
+		if ( ! self::is_purgeable_post( $post_id ) ) {
+			return;
+		}
+
 		Cache_Controller::purge_urls( [ get_permalink( $post_id ) ] );
 		self::dispatch_post_tag_purge( $post_id, [ 'scope' => 'comment' ] );
 
@@ -160,6 +186,11 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 
 		$comment = get_comment( $comment_id );
 		$post_id = (int) $comment->comment_post_ID;
+
+		if ( ! self::is_purgeable_post( $post_id ) ) {
+			return;
+		}
+
 		Cache_Controller::purge_urls( [ get_permalink( $post_id ) ] );
 		self::dispatch_post_tag_purge( $post_id, [ 'scope' => 'comment' ] );
 
@@ -183,15 +214,27 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 		$going_live   = in_array( $old_status, [ 'future', 'draft', 'pending' ], true ) && in_array( $new_status, [ 'publish', 'private' ], true );
 		$being_hidden = 'publish' === $old_status && in_array( $new_status, [ 'future', 'draft', 'pending' ], true );
 
-		if ( ! $going_live && ! $being_hidden ) {
+		if ( ( ! $going_live && ! $being_hidden ) || ! self::is_shown_with_its_product( $post->ID ) ) {
 			return;
 		}
 
+		self::purge_post_visibility_change( $post->ID, $going_live, $auto_purge_whole );
+	}
+
+	/**
+	 * Purge a post that went live or was hidden.
+	 *
+	 * @param int  $post_id          The post ID.
+	 * @param bool $going_live       Whether the post went live, rather than being hidden.
+	 * @param bool $auto_purge_whole Whether the "purge whole cache" auto-purge mode is on.
+	 * @return void
+	 */
+	private static function purge_post_visibility_change( int $post_id, bool $going_live, bool $auto_purge_whole ): void {
 		// Going live first fires clean_post_cache, which already purged the post. Hiding a post always purges.
-		if ( $going_live && isset( self::$purged_posts[ self::purged_post_key( $post->ID ) ] ) ) {
+		if ( $going_live && isset( self::$purged_posts[ self::purged_post_key( $post_id ) ] ) ) {
 			// A whole-cache purge from clean_post_cache sends no tag purge; going live always did.
 			if ( $auto_purge_whole ) {
-				self::dispatch_post_tag_purge( $post->ID );
+				self::dispatch_post_tag_purge( $post_id );
 			}
 
 			return;
@@ -201,14 +244,14 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 
 		if ( $auto_purge_whole ) {
 			Cache_Controller::purge_all();
-			self::dispatch_post_tag_purge( $post->ID );
+			self::dispatch_post_tag_purge( $post_id );
 			Logger::log( 'cache_invalidation_hooks::purge_cache_when_post_is_published', "Purge whole cache (fired action: {$current_action}" );
 			return;
 		}
 
-		Cache_Controller::purge_urls( self::get_post_related_links( $post->ID ) );
-		self::dispatch_post_tag_purge( $post->ID );
-		Logger::log( 'cache_invalidation_hooks::purge_cache_when_post_is_published', "Purge cache for only post id {$post->ID} and related contents - Fired action: {$current_action}" );
+		Cache_Controller::purge_urls( self::get_post_related_links( $post_id ) );
+		self::dispatch_post_tag_purge( $post_id );
+		Logger::log( 'cache_invalidation_hooks::purge_cache_when_post_is_published', "Purge cache for only post id {$post_id} and related contents - Fired action: {$current_action}" );
 	}
 
 	/**
@@ -250,19 +293,7 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 			return;
 		}
 
-		$valid_post_status = [ 'publish', 'trash', 'private' ];
-		$this_post_status  = get_post_status( $post_id );
-
-		if ( ! get_permalink( $post_id ) || ! in_array( $this_post_status, $valid_post_status, true ) ) {
-			return;
-		}
-
-		if ( is_int( wp_is_post_autosave( $post_id ) ) || is_int( wp_is_post_revision( $post_id ) ) ) {
-			return;
-		}
-
-		// WordPress refreshes an expired oEmbed cache while a page is viewed: not a content change.
-		if ( 'oembed_cache' === get_post_type( $post_id ) ) {
+		if ( ! self::is_purgeable_post( $post_id ) ) {
 			return;
 		}
 
@@ -312,13 +343,11 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 			return;
 		}
 
-		$permalink = get_permalink( $post_id );
-
-		if ( ! $permalink ) {
+		if ( ! self::is_purgeable_post( $post_id ) ) {
 			return;
 		}
 
-		Cache_Controller::purge_urls( [ $permalink ] );
+		Cache_Controller::purge_urls( [ get_permalink( $post_id ) ] );
 		self::dispatch_post_tag_purge( $post_id, [ 'scope' => 'comment' ] );
 
 		Logger::log( 'cache_invalidation_hooks::purge_cache_on_comment_count_update', "Purge Cloudflare cache for only post {$post_id} - comments changed" );
@@ -341,6 +370,8 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 	public function purge_tags_before_delete_post( $post_id ) {
 		$post_id = (int) $post_id;
 
+		self::$deleted_posts_trash_status[ self::purged_post_key( $post_id ) ] = (string) get_post_meta( $post_id, '_wp_trash_meta_status', true );
+
 		$auto_purge       = Settings_Manager::is_on( Constants::SETTING_AUTO_PURGE );
 		$auto_purge_whole = Settings_Manager::is_on( Constants::SETTING_AUTO_PURGE_WHOLE );
 
@@ -348,11 +379,134 @@ class Cache_Invalidation_Hooks implements Module_Interface {
 			return;
 		}
 
-		if ( ! ( get_post( $post_id ) instanceof \WP_Post ) ) {
+		if ( ! self::is_purgeable_post( $post_id ) ) {
 			return;
 		}
 
 		self::dispatch_post_tag_purge( $post_id );
+	}
+
+	/**
+	 * @param mixed $post_id
+	 * @return void
+	 */
+	public function forget_deleted_post( $post_id ) {
+		$key = self::purged_post_key( (int) $post_id );
+
+		unset( self::$deleted_posts_trash_status[ $key ], self::$deleted_revisions_posts[ $key ] );
+	}
+
+	/**
+	 * @param mixed $post_id
+	 * @return void
+	 */
+	public function note_deleted_revision( $post_id ) {
+		$revision_post_id = wp_is_post_revision( (int) $post_id );
+
+		if ( is_int( $revision_post_id ) ) {
+			self::$deleted_revisions_posts[ self::purged_post_key( (int) $post_id ) ] = self::purged_post_key( $revision_post_id );
+		}
+	}
+
+	/**
+	 * Keep a post's trash meta while one of its revisions is deleted: delete_post_meta() maps a
+	 * revision to its post, so core would delete the status the post had before trashing.
+	 *
+	 * @param bool|null $delete   Whether to delete the meta; null lets core delete it.
+	 * @param mixed     $post_id  The post ID.
+	 * @param mixed     $meta_key The meta key.
+	 * @return bool|null
+	 */
+	public function keep_trash_meta_of_revision_post( $delete, $post_id, $meta_key ) {
+		if ( ! in_array( $meta_key, [ '_wp_trash_meta_status', '_wp_trash_meta_time' ], true ) ) {
+			return $delete;
+		}
+
+		return in_array( self::purged_post_key( (int) $post_id ), self::$deleted_revisions_posts, true ) ? false : $delete;
+	}
+
+	/**
+	 * Whether a change to the post can affect cached pages: it is published or private, or was
+	 * before it was trashed, is not a revision, autosave or oEmbed cache entry, and, for a product
+	 * variation, its product can affect cached pages too.
+	 *
+	 * @param int $post_id The post ID.
+	 * @return bool
+	 */
+	public static function is_purgeable_post( int $post_id ): bool {
+		$status = get_post_status( $post_id );
+
+		if ( ! get_permalink( $post_id ) || ! in_array( $status, [ 'publish', 'trash', 'private' ], true ) ) {
+			return false;
+		}
+
+		if ( 'trash' === $status && ! self::was_public_before_trash( $post_id ) ) {
+			return false;
+		}
+
+		if ( is_int( wp_is_post_autosave( $post_id ) ) || is_int( wp_is_post_revision( $post_id ) ) ) {
+			return false;
+		}
+
+		// WordPress refreshes an expired oEmbed cache while a page is viewed: not a content change.
+		if ( 'oembed_cache' === get_post_type( $post_id ) ) {
+			return false;
+		}
+
+		return self::is_shown_with_its_product( $post_id );
+	}
+
+	/**
+	 * Whether the post is no product variation, or its product can affect cached pages. WooCommerce
+	 * publishes an enabled variation whatever its product's status.
+	 *
+	 * @param int $post_id The post ID.
+	 * @return bool
+	 */
+	private static function is_shown_with_its_product( int $post_id ): bool {
+		if ( 'product_variation' !== get_post_type( $post_id ) ) {
+			return true;
+		}
+
+		$product_id = (int) wp_get_post_parent_id( $post_id );
+
+		return $product_id > 0 && $product_id !== $post_id && self::is_purgeable_post( $product_id );
+	}
+
+	/**
+	 * Whether a trashed post was public (published or private) before it was trashed. An attachment
+	 * that inherits its status uses its parent's status.
+	 *
+	 * @param int $post_id The trashed post ID.
+	 * @return bool
+	 */
+	private static function was_public_before_trash( int $post_id ): bool {
+		$status = self::$deleted_posts_trash_status[ self::purged_post_key( $post_id ) ] ?? get_post_meta( $post_id, '_wp_trash_meta_status', true );
+
+		// wp_delete_attachment() removes the meta before it fires `delete_attachment`.
+		if ( in_array( $status, [ '', 'inherit' ], true ) && 'attachment' === get_post_type( $post_id ) ) {
+			return self::is_attachment_parent_public( $post_id );
+		}
+
+		// Missing only when the post was trashed some other way: assume it was public.
+		return in_array( $status, [ '', 'publish', 'private', 'inherit' ], true );
+	}
+
+	/**
+	 * Whether an attachment that inherits its status was public, as get_post_status() decides it:
+	 * unattached, or attached to a post that can affect cached pages.
+	 *
+	 * @param int $attachment_id The attachment ID.
+	 * @return bool
+	 */
+	private static function is_attachment_parent_public( int $attachment_id ): bool {
+		$parent_id = (int) wp_get_post_parent_id( $attachment_id );
+
+		if ( $parent_id <= 0 || $parent_id === $attachment_id || ! get_post( $parent_id ) instanceof \WP_Post ) {
+			return true;
+		}
+
+		return self::is_purgeable_post( $parent_id );
 	}
 
 	/**

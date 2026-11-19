@@ -4,6 +4,7 @@ namespace SPC\Utils;
 
 use SPC\Constants;
 use SPC\Loader;
+use SPC\Services\Cloudflare_Client;
 use SPC\Services\Settings_Store;
 
 class Cache_Tester {
@@ -21,7 +22,7 @@ class Cache_Tester {
 		$settings_store        = Settings_Store::get_instance();
 		$test_url              = self::get_test_url();
 		$is_disk_cache_enabled = $settings_store->get( Constants::SETTING_ENABLE_FALLBACK_CACHE );
-		$is_cloudflare_enabled = $settings_store->is_cloudflare_connected() && (int) $settings_store->get( Constants::ENABLE_CACHE_RULE ) === 1;
+		$is_cloudflare_enabled = self::is_cloudflare_cache_enabled();
 
 		$results = [
 			'overall_status' => 'success',
@@ -115,21 +116,99 @@ class Cache_Tester {
 	}
 
 	/**
-	 * Build the Cloudflare section of the response from the captured headers.
+	 * Whether the plugin manages Cloudflare page caching: Cloudflare is connected and the Cache Rule is turned on.
+	 *
+	 * @return bool
+	 */
+	public static function is_cloudflare_cache_enabled(): bool {
+		$settings_store = Settings_Store::get_instance();
+
+		return $settings_store->is_cloudflare_connected() && (int) $settings_store->get( Constants::ENABLE_CACHE_RULE ) === 1;
+	}
+
+	/**
+	 * Explain why this site's Cache Rule is not confirmed active in the selected zone's live ruleset.
+	 *
+	 * @return string Empty when get_cache_rule_status() reports `ok`.
+	 */
+	public static function get_cache_rule_problem(): string {
+		return self::get_cache_rule_status()['message'];
+	}
+
+	/**
+	 * Check this site's Cache Rule in the selected zone's live ruleset.
+	 *
+	 * The stored rule IDs are not checked: they can belong to a previously selected zone.
+	 *
+	 * @return array{status: 'ok'|'problem'|'unverified', message: string} `ok` (empty message) when the rule is in
+	 *                                                                    the zone, turned on, makes pages eligible
+	 *                                                                    for cache and matches the plugin settings;
+	 *                                                                    `unverified` when the ruleset could not be
+	 *                                                                    read.
+	 */
+	public static function get_cache_rule_status(): array {
+		$client  = new Cloudflare_Client();
+		$error   = '';
+		$ruleset = $client->get_ruleset( $error );
+
+		if ( empty( $ruleset ) && '' !== $error ) {
+			return [
+				'status'  => 'unverified',
+				// translators: %s is the error returned by the Cloudflare API.
+				'message' => sprintf( __( 'Could not verify the Super Page Cache rule in Cloudflare: %s', 'wp-cloudflare-page-cache' ), $error ),
+			];
+		}
+
+		$rule    = empty( $ruleset ) ? [] : $client->get_rule();
+		$problem = '';
+
+		if ( isset( $rule['enabled'] ) && false === $rule['enabled'] ) {
+			// A rule without `enabled` runs: the API defaults it to true.
+			$problem = __( 'The Super Page Cache rule is turned off in the selected Cloudflare zone, so Cloudflare does not cache your pages with the plugin settings.', 'wp-cloudflare-page-cache' );
+		} elseif ( empty( $rule ) ) {
+			$problem = __( 'The Super Page Cache rule was not found in the selected Cloudflare zone, so Cloudflare does not cache your pages with the plugin settings.', 'wp-cloudflare-page-cache' );
+		} elseif ( true !== ( $rule['action_parameters']['cache'] ?? null ) ) {
+			// The plugin always creates the rule with `cache: true`, so anything else was edited in Cloudflare.
+			$problem = __( 'The Super Page Cache rule is set to bypass the cache in the selected Cloudflare zone, so Cloudflare does not cache your pages with the plugin settings.', 'wp-cloudflare-page-cache' );
+		} elseif ( ( $rule['expression'] ?? '' ) !== $client->get_rule_expression() ) {
+			$problem = __( 'The Super Page Cache rule in the selected Cloudflare zone does not match the plugin settings, so Cloudflare does not cache your pages with them.', 'wp-cloudflare-page-cache' );
+		}
+
+		return [
+			'status'  => '' === $problem ? 'ok' : 'problem',
+			'message' => $problem,
+		];
+	}
+
+	/**
+	 * Build the Cloudflare section of the response from the live Cache Rule and the captured headers.
 	 *
 	 * @param array<string, mixed> $cloudflare_headers
 	 * @param bool                 $is_cloudflare_enabled
 	 * @return array
 	 */
 	private function test_cloudflare_cache( array $cloudflare_headers, $is_cloudflare_enabled ) {
+		$settings_action = [
+			'action_text' => __( 'Open Cache Rule settings', 'wp-cloudflare-page-cache' ),
+			'action_link' => admin_url( 'admin.php?page=super-page-cache-settings#cloudflare' ),
+		];
+
 		if ( ! $is_cloudflare_enabled ) {
 			return [
-				'status'      => 'disabled',
-				'message'     => __( 'Cloudflare Cache Rule is not enabled.', 'wp-cloudflare-page-cache' ),
-				'errors'      => [],
-				'action_text' => __( 'Open Cache Rule settings', 'wp-cloudflare-page-cache' ),
-				'action_link' => admin_url( 'admin.php?page=super-page-cache-settings#cloudflare' ),
-			];
+				'status'  => 'disabled',
+				'message' => __( 'Cloudflare Cache Rule is not enabled.', 'wp-cloudflare-page-cache' ),
+				'errors'  => [],
+			] + $settings_action;
+		}
+
+		$rule_problem = self::get_cache_rule_problem();
+
+		if ( '' !== $rule_problem ) {
+			return [
+				'status'  => 'error',
+				'message' => $rule_problem,
+				'errors'  => [ $rule_problem ],
+			] + $settings_action;
 		}
 
 		$check = self::classify_cloudflare_headers( $cloudflare_headers );
@@ -141,7 +220,7 @@ class Cache_Tester {
 				'errors'               => $check['errors'],
 				'troubleshooting_note' => __( 'Verify page caching manually by opening the site in an incognito window — Cloudflare sometimes bypasses the cache for cURL requests. Reload the page two or three times. If the response header shows cf-cache-status: HIT, page caching is working correctly.', 'wp-cloudflare-page-cache' ),
 				'action_text'          => __( 'View troubleshooting guide', 'wp-cloudflare-page-cache' ),
-				'action_link'          => 'https://docs.themeisle.com/super-page-cache/troubleshooting-cloudflare-integration-has-an-issue',
+				'action_link'          => tsdk_utmify( 'https://docs.themeisle.com/super-page-cache/troubleshooting-cloudflare-integration-has-an-issue', 'cloudflare-troubleshooting', 'cache-test' ),
 			];
 		}
 

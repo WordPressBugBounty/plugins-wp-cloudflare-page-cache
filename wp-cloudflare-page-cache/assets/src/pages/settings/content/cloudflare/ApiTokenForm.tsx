@@ -7,6 +7,7 @@ import { useAppStore } from "@/store/store";
 import { createInterpolateElement, useState } from "@wordpress/element";
 import { __ } from "@wordpress/i18n";
 import { Globe } from "lucide-react";
+import { toast } from "sonner";
 import ManagedSettingNotice from "./ManagedSettingNotice";
 import { useConnectionStore } from "./connectionStore";
 
@@ -45,6 +46,10 @@ const ApiTokenForm = () => {
 
     if (response.success) {
       updateSettings(response.data.settings, response.data.meta);
+
+      if (response.data.warning) {
+        toast.error(response.data.warning);
+      }
 
       return;
     }

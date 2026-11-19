@@ -1,3 +1,11 @@
+#####   Version 5.3.11 (2026-11-19)
+
+- Fixed deleting revisions clearing cached pages by the same author.
+- Fixed single-page cache purge crashing on invalid request data.
+- Fixed cache activation failing when browser cache TTL was already zero.
+- Fixed missing cache rule after switching Cloudflare accounts or domains
+- Updated dependencies
+
 #####   Version 5.3.10 (2026-11-04)
 
 - Fixed critical CSS, loader, and preload links breaking pages with tag-like text

@@ -4,6 +4,7 @@ import { LINKS, NAV_ITEMS_IDS, ROOT_PAGES } from "@/lib/constants";
 import { useAppStore } from "@/store/store";
 import { __ } from "@wordpress/i18n";
 import { CircleHelpIcon } from "lucide-react";
+import { docsURL } from "@/lib/docs";
 
 
 
@@ -29,7 +30,7 @@ const SidebarHelpCard = () => {
 
           <a
             className="block group"
-            href={LINKS.DOCS}
+            href={docsURL(LINKS.DOCS, 'documentation', 'settings')}
             target="_blank"
             rel="noreferrer"
           >
@@ -51,15 +52,15 @@ const SidebarHelpCard = () => {
 
         {activeMenuItem === NAV_ITEMS_IDS.CLOUDFLARE && (
           <div className="space-y-6">
-            <a href="https://docs.themeisle.com/article/1481-how-to-setup-wp-cloudflare-super-page-cache" target="_blank" rel="noreferrer" className="block group text-sm font-medium text-foreground">
+            <a href={docsURL('https://docs.themeisle.com/super-page-cache/how-to-setup-wp-cloudflare-super-page-cache', 'setup-guide', 'settings')} target="_blank" rel="noreferrer" className="block group text-sm font-medium text-foreground">
               {__('Cloudflare Setup Guide', 'wp-cloudflare-page-cache')}
             </a>
 
-            <a href="https://docs.themeisle.com/article/2077-super-page-cache-cloudflare-permissions" target="_blank" rel="noreferrer" className="block group text-sm font-medium text-foreground">
+            <a href={docsURL('https://docs.themeisle.com/super-page-cache/super-page-cache-cloudflare-permissions', 'cloudflare-permissions', 'settings')} target="_blank" rel="noreferrer" className="block group text-sm font-medium text-foreground">
               {__('API Token Creation', 'wp-cloudflare-page-cache')}
             </a>
 
-            <a href="https://docs.themeisle.com/article/1484-common-issues-for-wp-cloudflare-super-page-cache" target="_blank" rel="noreferrer" className="block group text-sm font-medium text-foreground">
+            <a href={docsURL('https://docs.themeisle.com/super-page-cache/common-issues-for-wp-cloudflare-super-page-cache', 'common-issues', 'settings')} target="_blank" rel="noreferrer" className="block group text-sm font-medium text-foreground">
               {__('Troubleshooting connection issues', 'wp-cloudflare-page-cache')}
             </a>
           </div>

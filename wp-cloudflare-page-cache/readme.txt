@@ -4,7 +4,7 @@ Tags: cache, cloudflare, pagespeed, speed optimization, cdn
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 5.3.10
+Stable tag: 5.3.11
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -195,9 +195,12 @@ Check the FAQ tab in plugin settings first. If needed, enable log mode and send 
 
 == Changelog ==
 
-#####   Version 5.3.10 (2026-11-04)
+#####   Version 5.3.11 (2026-11-19)
 
-- Fixed critical CSS, loader, and preload links breaking pages with tag-like text
+- Fixed deleting revisions clearing cached pages by the same author.
+- Fixed single-page cache purge crashing on invalid request data.
+- Fixed cache activation failing when browser cache TTL was already zero.
+- Fixed missing cache rule after switching Cloudflare accounts or domains
 - Updated dependencies
 
 

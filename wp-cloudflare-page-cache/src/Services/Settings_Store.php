@@ -42,6 +42,7 @@ class Settings_Store {
 		Constants::RULE_ID_PAGE,
 		Constants::RULE_ID_CACHE,
 		Constants::RULESET_ID_CACHE,
+		Constants::RULE_ZONE_ID_CACHE,
 		Constants::WORKER_ID,
 		Constants::SETTING_CF_CACHE_ENABLED,
 		Constants::SETTING_PRELOADER_NAV_MENUS,
@@ -394,6 +395,11 @@ class Settings_Store {
 		$this->config[ $key ]           = $value;
 		$this->changed_settings[ $key ] = $value;
 
+		// The stored cache rule belongs to the previous zone.
+		if ( Constants::SETTING_CF_ZONE_ID === $key ) {
+			$this->set( Constants::RULESET_ID_CACHE, '' )->set( Constants::RULE_ID_CACHE, '' );
+		}
+
 		return $this;
 	}
 
@@ -622,7 +628,10 @@ class Settings_Store {
 		}
 
 		if ( ! empty( $imported ) ) {
+			$changed = array_keys( $this->changed_settings );
+
 			$this->save();
+			$this->settings_manager->sync_cache_rule_for( $changed );
 		}
 
 		return [
