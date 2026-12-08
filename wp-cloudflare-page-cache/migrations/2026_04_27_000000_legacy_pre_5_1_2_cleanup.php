@@ -5,6 +5,7 @@ use SPC\Modules\Frontend;
 use SPC\Modules\Third_Party;
 use SPC\Services\Cloudflare_Integration;
 use SPC\Services\Settings_Store;
+use SPC\Utils\Helpers;
 use SPC\Utils\Logger;
 
 return new class extends \ThemeisleSDK\Modules\Abstract_Migration {
@@ -22,12 +23,22 @@ return new class extends \ThemeisleSDK\Modules\Abstract_Migration {
 		if ( version_compare( $previous, '4.5.6', '<' ) ) {
 			Logger::log( 'migration::legacy', 'Removing double serialization for swcfpc_config and swcfpc_fc_ttl_registry.' );
 
-			$serialized_config = get_option( 'swcfpc_config', false );
+			Helpers::with_option_lock(
+				Settings_Store::CONFIG_OPTION,
+				serialize( [] ),
+				static function (): ?bool {
+					Helpers::refresh_option_cache( Settings_Store::CONFIG_OPTION );
+					$serialized_config = get_option( Settings_Store::CONFIG_OPTION, false );
 
-			if ( is_string( $serialized_config ) && is_serialized( $serialized_config ) ) {
-				update_option( 'swcfpc_config', maybe_unserialize( $serialized_config ) );
-				$store->refresh();
-			}
+					if ( ! is_string( $serialized_config ) || ! is_serialized( $serialized_config ) ) {
+						return null;
+					}
+
+					return update_option( Settings_Store::CONFIG_OPTION, maybe_unserialize( $serialized_config ) );
+				}
+			);
+
+			$store->refresh();
 
 			$serialized_ttl = get_option( 'swcfpc_fc_ttl_registry', false );
 

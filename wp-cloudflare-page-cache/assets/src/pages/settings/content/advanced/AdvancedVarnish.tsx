@@ -45,7 +45,7 @@ const AdvancedVarnish = () => {
     },
     {
       id: 'cf_varnish_cw',
-      type: 'text',
+      type: 'toggle',
       label: __('Cloudways Varnish', 'wp-cloudflare-page-cache'),
       description: __('Enable this option if you are using Varnish on Cloudways.', 'wp-cloudflare-page-cache'),
       hide: !isToggleOn('cf_varnish_support'),

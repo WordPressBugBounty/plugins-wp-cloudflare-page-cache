@@ -13,6 +13,11 @@ class Logger {
 	public const VERBOSITY_HIGH     = 2;
 
 	/**
+	 * Option that holds the random part of the log file name: 32 hexadecimal characters.
+	 */
+	private const FILE_TOKEN_OPTION = 'swcfpc_log_file_token';
+
+	/**
 	 * @var Logger|null
 	 */
 	private static $_instance = null;
@@ -35,7 +40,7 @@ class Logger {
 	protected function __construct() {
 		$settings_store = Settings_Store::get_instance();
 
-		$this->log_file_path      = Helpers::get_plugin_content_dir() . '/debug.log';
+		$this->log_file_path      = $this->resolve_file_path( Helpers::get_plugin_content_dir() );
 		$this->is_logging_enabled = (bool) $settings_store->get( Constants::SETTING_LOG_ENABLED );
 		$max_file_size            = (int) $settings_store->get( Constants::SETTING_LOG_MAX_FILESIZE );
 
@@ -158,6 +163,37 @@ class Logger {
 	 */
 	public static function download_handler(): void {
 		self::get_instance()->do_download();
+	}
+
+	/**
+	 * Get the path of the log file, and move a log written under the earlier name `debug.log` there.
+	 *
+	 * The name holds a random token, so knowing where the plugin keeps its files is not enough to
+	 * request the log: the web server rules that deny it are not in place on every server.
+	 *
+	 * @param string $directory Plugin content directory of the site.
+	 *
+	 * @return string Empty when no name could be stored: a name the next request does not know is not used.
+	 */
+	private function resolve_file_path( string $directory ): string {
+		$token = get_option( self::FILE_TOKEN_OPTION );
+
+		if ( ! is_string( $token ) || ! preg_match( '/^[a-f0-9]{32}$/', $token ) ) {
+			$token = bin2hex( random_bytes( 16 ) );
+
+			if ( ! update_option( self::FILE_TOKEN_OPTION, $token ) ) {
+				return '';
+			}
+		}
+
+		$path        = "{$directory}/debug-{$token}.log";
+		$legacy_path = "{$directory}/debug.log";
+
+		if ( file_exists( $legacy_path ) && ( file_exists( $path ) || ! @rename( $legacy_path, $path ) ) ) {
+			@unlink( $legacy_path );
+		}
+
+		return $path;
 	}
 
 	protected function apply_verbosity( int $verbosity ): void {

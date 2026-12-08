@@ -319,6 +319,8 @@ class Cloudflare_Integration {
 	/**
 	 * Delete the cache rule.
 	 *
+	 * Clears the repair flag. `reset_cf_rule()` and `ensure_cache_rule()` set it again when recreating the rule fails.
+	 *
 	 * @param string $error The error message.
 	 *
 	 * @return bool
@@ -334,6 +336,7 @@ class Cloudflare_Integration {
 		}
 
 		do_action( 'swcfpc_after_delete_cache_rule' );
+		delete_option( Constants::KEY_RULE_UPDATE_FAILED );
 
 		return $was_deleted;
 	}
@@ -429,6 +432,8 @@ class Cloudflare_Integration {
 	 * @return bool False when the live ruleset could not be read or the rule could not be created.
 	 */
 	public function ensure_cache_rule( string &$error = '' ): bool {
+		$had_cache_rule = $this->has_cache_rule();
+
 		$this->pull_existing_cache_rule();
 
 		// The failed read is already flagged; provisioning on an outage would turn page caching off.
@@ -436,7 +441,16 @@ class Cloudflare_Integration {
 			return false;
 		}
 
-		if ( ! empty( $this->settings->get( Constants::RULE_ID_CACHE ) ) || $this->enable_page_cache( $error ) ) {
+		if ( ! empty( $this->settings->get( Constants::RULE_ID_CACHE ) ) ) {
+			// An adopted rule was never synced from this zone, so the sync settles a repair flag left from before.
+			if ( ! $had_cache_rule ) {
+				$this->update_cache_rule_if_diff( $error );
+			}
+
+			return true;
+		}
+
+		if ( $this->enable_page_cache( $error ) ) {
 			return true;
 		}
 
@@ -470,6 +484,11 @@ class Cloudflare_Integration {
 	public function reset_cf_rule( &$error = '' ) {
 		$disable = $this->disable_page_cache( $error );
 		$enable  = $this->enable_page_cache( $error );
+
+		// Disabling cleared the flag, so a failed re-enable must set it again.
+		if ( ! $enable ) {
+			$this->flag_cache_rule_failure();
+		}
 
 		return $disable && $enable;
 	}
@@ -532,6 +551,8 @@ class Cloudflare_Integration {
 		}
 
 		$this->sync_cache_rule( $error );
+
+		do_action( 'swcfpc_after_cache_rule_sync' );
 	}
 
 	/**
@@ -568,12 +589,16 @@ class Cloudflare_Integration {
 	}
 
 	/**
-	 * Clear the repair flag after a cache rule write succeeds, leaving flags set by other rules.
+	 * Clear the repair flag after a cache rule write succeeds, leaving a transform rule failure.
+	 *
+	 * Older releases flagged cache rule failures with `true`, so that value is cleared too.
 	 *
 	 * @return void
 	 */
 	private function clear_cache_rule_failure(): void {
-		if ( in_array( get_option( Constants::KEY_RULE_UPDATE_FAILED ), [ Constants::RULE_UPDATE_FAILED_READ, Constants::RULE_UPDATE_FAILED_CACHE ], true ) ) {
+		$flag = get_option( Constants::KEY_RULE_UPDATE_FAILED, false );
+
+		if ( $flag && Constants::RULE_UPDATE_FAILED_TRANSFORM !== $flag ) {
 			delete_option( Constants::KEY_RULE_UPDATE_FAILED );
 		}
 	}

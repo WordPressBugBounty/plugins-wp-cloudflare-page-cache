@@ -1,3 +1,47 @@
+####   Version 5.4.0 (2026-12-08)
+
+- Added the spc/check-url ability to explain page cache status.
+- Added the spc/diagnose ability reporting cache health with reasons.
+- Added the spc/get-cache-stats ability showing hit rate, cache size and Cloudflare totals.
+- Added the spc/get-logs ability returning recent log entries.
+- Added the spc/update-preloader-settings ability.
+- Added add and remove options, previous values and side-effect flags to cache policy updates.
+- Added descriptions to every AI ability input field.
+- Fixed an Undefined array key PHP warning on admin screens.
+- Fixed the Cloudflare cache rule warning remaining after successful synchronization.
+- Fixed third-party integrations that are on by default not working until the settings were saved.
+- Fixed background image lazy loading accepting unsafe CSS selectors.
+- Fixed purged pages keeping old optimization profiles instead of building new ones.
+- Fixed the largest page image being lazy loaded instead of preloaded.
+- Fixed Database Optimization emptying trash and spam during background tasks.
+- Fixed plugin deactivation failing when cache folders were unreadable.
+- Fixed the disk cache serving the wrong page for addresses that differ only in punctuation.
+- Fixed withdrawn posts still showing from cached paginated pages.
+- Fixed unrelated scheduled jobs disappearing during queued cache purges.
+- Fixed transient cleanup deleting the wrong transients.
+- Fixed cache purge and cleanup on sites using an IPv6 address.
+- Fixed password-protected posts leaking into the shared page cache.
+- Fixed Cloudways Varnish showing as a text field instead of a switch.
+- Fixed Cache Tags warnings when response output already started.
+- Fixed images staying blank when another lazy loader already processed them.
+- Fixed related post purges missing main feed URLs.
+- Fixed cache tag purges deleting pages with similar tag names.
+- Fixed the URL cache tag clearing pages with different letter case.
+- Fixed inaccurate preload progress and queued count reported to AI clients.
+- Fixed ability responses containing HTML tags and overlong error text.
+- Fixed full cache purge errors omitting the failure reason.
+- Fixed cache purge exposing unreadable post URLs to purge roles.
+- Fixed the preloader ability showing a destructive warning in AI clients.
+- Fixed unpublished posts leaving their cached pages available to visitors.
+- Fixed the plugin failing to uninstall when wp-config.php contained invalid characters.
+- Fixed the Pro disk cache not storing or serving pages in cURL mode.
+- Fixed Pro cURL disk cache ignoring default excluded URL parameters.
+- Fixed excluding the homepage stopping Cloudflare from caching every other page.
+- Fixed path-based subsites sharing one cache folder.
+- Fixed XML sitemap caching breaking sites on Apache 2.2.
+- Updated the AI Connect notice and its example prompts.
+- Updated dependencies
+
 #####   Version 5.3.11 (2026-11-19)
 
 - Fixed deleting revisions clearing cached pages by the same author.

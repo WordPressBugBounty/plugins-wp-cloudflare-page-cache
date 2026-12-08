@@ -406,9 +406,10 @@ class Cloudflare_Client extends Cloudflare_Rule {
 
 			$response_body = wp_remote_retrieve_body( $response );
 
-			$this->log( 'get_zone_id_list', sprintf( 'Response for page %s: %s', $current_page, $response_body ) );
-
 			$json = json_decode( $response_body, true );
+
+			// The body lists every zone of the account with its owner and plan, so only its size is logged.
+			$this->log( 'get_zone_id_list', sprintf( 'Response for page %s: %d zones', $current_page, is_array( $json ) && is_array( $json['result'] ?? null ) ? count( $json['result'] ) : 0 ) );
 
 			if ( ! is_array( $json ) ) {
 				$error = __( 'Unable to retrieve zone id due to invalid response data', 'wp-cloudflare-page-cache' );
@@ -813,7 +814,7 @@ class Cloudflare_Client extends Cloudflare_Rule {
 		$end_date   = gmdate( 'Y-m-d\TH:00:00\Z', strtotime( 'now' ) );
 
 		$query = '
-        query($zoneTag: String!, $dateStart: Time!) {
+        query($zoneTag: String!, $dateStart: Time!, $dateEnd: Time!) {
 					viewer {
 						zones(filter: {zoneTag: $zoneTag}) {
 							httpRequests1hGroups(

@@ -175,7 +175,7 @@ class Font_Optimizer implements Module_Interface {
 			}
 
 			echo '<link rel="preload" href="' . esc_url( $url ) . '" as="style" onload="this.onload=null;this.rel=\'stylesheet\'" crossorigin>' . "\n";
-			echo '<noscript><link rel="stylesheet" href="' . ( $url ) . '" crossorigin></noscript>' . "\n";
+			echo '<noscript><link rel="stylesheet" href="' . esc_url( $url ) . '" crossorigin></noscript>' . "\n";
 		}
 	}
 

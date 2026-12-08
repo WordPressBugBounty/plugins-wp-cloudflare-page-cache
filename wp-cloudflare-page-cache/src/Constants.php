@@ -226,6 +226,10 @@ class Constants {
 	 * Sorting Tool: https://onlinestringtools.com/sort-strings
 	 * Duplicate Finder: https://www.mynikko.com/tools/tool_duplicateremover.html
 	 * Special Thanks: https://github.com/mpchadwick/tracking-query-params-registry/blob/master/_data/params.csv
+	 *
+	 * Never list a parameter that changes the page, such as the ones WordPress reads (its query variables,
+	 * `unapproved`, `replytocom`) or the `lang` of translation plugins: that page would be stored as the
+	 * page of the URL without it. The drop-in holds a copy of this list.
 	 */
 	public const IGNORED_QUERY_PARAMS = [
 		'Browser',
@@ -313,7 +317,6 @@ class Constants {
 		'aucid',
 		'auct',
 		'audience',
-		'author',
 		'awt_a',
 		'awt_l',
 		'awt_m',
@@ -462,7 +465,6 @@ class Constants {
 		'ksref',
 		'l',
 		'label',
-		'lang',
 		'ldtag_cl',
 		'level1',
 		'level2',
@@ -475,7 +477,6 @@ class Constants {
 		'ltclid',
 		'ltd',
 		'lucky',
-		'm',
 		'm?sales_kw',
 		'matomo_campaign',
 		'matomo_cid',
@@ -501,7 +502,6 @@ class Constants {
 		'ml_subscriber_hash',
 		'mobileOn',
 		'mode',
-		'moderation-hash',
 		'modernpatio',
 		'month',
 		'msID',
@@ -518,7 +518,6 @@ class Constants {
 		'murphybedstoday',
 		'mwprid',
 		'n',
-		'name',
 		'native_client',
 		'navua',
 		'nb',
@@ -548,9 +547,6 @@ class Constants {
 		'position',
 		'pp',
 		'pr',
-		'preview',
-		'preview_id',
-		'preview_nonce',
 		'prid',
 		'print',
 		'q',
@@ -567,7 +563,6 @@ class Constants {
 		'relatedposts_origin',
 		'relatedposts_position',
 		'remodel',
-		'replytocom',
 		'reverse-paginate',
 		'rid',
 		'rnd',
@@ -585,7 +580,6 @@ class Constants {
 		'scrape',
 		'script',
 		'scrlybrkr',
-		'search',
 		'sellid',
 		'sersafe',
 		'sfn_data',
@@ -636,7 +630,6 @@ class Constants {
 		'tsig',
 		'turl',
 		'u',
-		'unapproved',
 		'up_auto_log',
 		'upage',
 		'updated-max',
@@ -682,6 +675,7 @@ class Constants {
 	public const KEY_RULE_UPDATE_FAILED          = 'cf_rule_update_failed';
 	public const RULE_UPDATE_FAILED_READ         = 'ruleset_read';
 	public const RULE_UPDATE_FAILED_CACHE        = 'cache_rule';
+	public const RULE_UPDATE_FAILED_TRANSFORM    = 'transform_rule';
 	public const KEY_ADVANCED_CACHE_WRITE_FAILED = 'swcfpc_advanced_cache_write_failed';
 
 	public const PRELOAD_EXCLUDED_POST_TYPES = [

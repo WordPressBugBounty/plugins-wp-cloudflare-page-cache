@@ -6,6 +6,7 @@
 use SPC\Constants;
 use SPC\Models\Asset_Rules;
 use SPC\Services\Cloudflare_Integration;
+use SPC\Services\Purge_Queue;
 use SPC\Services\Settings_Store;
 use SPC\Utils\Helpers;
 use SPC\Utils\Htaccess_Writer;
@@ -22,16 +23,7 @@ if ( ! class_exists( 'SW_CLOUDFLARE_PAGECACHE' ) ) {
 	define( 'SWCFPC_PLUGIN_FORUM_URL', 'https://wordpress.org/support/plugin/wp-cloudflare-page-cache/' );
 	define( 'SWCFPC_AUTH_MODE_API_KEY', 0 );
 	define( 'SWCFPC_AUTH_MODE_API_TOKEN', 1 );
-	define( 'SWCFPC_VERSION', '5.3.11' );
-	if ( ! defined( 'SPC_METRICS_DIR' ) ) {
-		$home_url_parts = parse_url( home_url() );
-		$home_url_host  = ! empty( $home_url_parts['host'] ) ? $home_url_parts['host'] : '';
-		$home_url_path  = ( is_multisite() && ! is_subdomain_install() && isset( $home_url_parts['path'] ) ) ? trim( $home_url_parts['path'], '/' ) : '';
-		$site_dir_slug  = '' === $home_url_path ? $home_url_host : $home_url_host . '_' . preg_replace( '/[^A-Za-z0-9_-]+/', '-', $home_url_path );
-
-		define( 'SPC_METRICS_DIR', WP_CONTENT_DIR . "/wp-cloudflare-super-page-cache/{$site_dir_slug}/metrics" );
-	}
-
+	define( 'SWCFPC_VERSION', '5.4.0' );
 	if ( ! defined( 'SWCFPC_PRELOADER_MAX_POST_NUMBER' ) ) {
 		define( 'SWCFPC_PRELOADER_MAX_POST_NUMBER', 50 );
 	}
@@ -52,9 +44,17 @@ if ( ! class_exists( 'SW_CLOUDFLARE_PAGECACHE' ) ) {
 		define( 'SWCFPC_HOME_PAGE_SHOWS_POSTS', true );
 	}
 
+	add_action( 'action_scheduler_pre_init', [ SPC\Modules\Action_Scheduler_Guard::class, 'guard_cron_initialization' ] );
+
 	if ( file_exists( SWCFPC_PLUGIN_PATH . 'vendor/autoload.php' ) ) {
 		require_once SWCFPC_PLUGIN_PATH . 'vendor/autoload.php';
 	}
+
+	if ( ! defined( 'SPC_METRICS_DIR' ) ) {
+		define( 'SPC_METRICS_DIR', Helpers::get_plugin_content_dir() . '/metrics' );
+	}
+
+	SPC\Services\Cron_Guard::register();
 
 	add_filter(
 		'themesle_sdk_namespace_' . md5( SPC_PATH ),
@@ -93,9 +93,7 @@ if ( ! class_exists( 'SW_CLOUDFLARE_PAGECACHE' ) ) {
 		public function __construct() {
 			register_deactivation_hook( SPC_PATH, [ $this, 'deactivate_plugin' ] );
 
-			if ( ! file_exists( Helpers::get_plugin_content_dir() ) ) {
-				Helpers::create_plugin_content_dir();
-			}
+			Helpers::ensure_plugin_content_dir();
 
 			$this->update_plugin();
 			$this->boot_services();
@@ -119,9 +117,10 @@ if ( ! class_exists( 'SW_CLOUDFLARE_PAGECACHE' ) ) {
 
 			include_once ABSPATH . 'wp-includes/pluggable.php';
 
-			$this->core_loader = new SPC\Loader();
-
+			// Pro registers its settings and their wp-config.php overrides first: modules read settings when they are built.
 			$this->maybe_load_pro_modules();
+
+			$this->core_loader = new SPC\Loader();
 			$this->core_loader->load_modules();
 		}
 
@@ -252,9 +251,14 @@ if ( ! class_exists( 'SW_CLOUDFLARE_PAGECACHE' ) ) {
 		 *
 		 * @hooked register_deactivation_hook()
 		 *
+		 * @param bool $network_wide Whether the plugin is being deactivated for the whole network.
+		 *
 		 * @return void
 		 */
-		public function deactivate_plugin() {
+		public function deactivate_plugin( $network_wide = false ) {
+			remove_action( 'shutdown', [ Purge_Queue::class, 'maybe_start_cron' ], PHP_INT_MAX );
+			Purge_Queue::stop_for_deactivation( (bool) $network_wide );
+
 			// Preserve shared settings during a Free → Pro upgrade, but always
 			// remove the runtime cache. Pro may only be installed (not active yet),
 			// and leaving the content directory in place would allow the drop-in to

@@ -4,6 +4,7 @@ namespace SPC\Modules;
 
 use SPC\Constants;
 use SPC\Services\Settings_Store;
+use SPC\Utils\Helpers;
 use SPC\Utils\Logger;
 
 defined( 'ABSPATH' ) || die( 'Cheatin&#8217; uh?' );
@@ -16,6 +17,22 @@ defined( 'ABSPATH' ) || die( 'Cheatin&#8217; uh?' );
  * Cache_Controller for the actual purge.
  */
 class Third_Party_Integrations implements Module_Interface {
+
+	/**
+	 * Seconds in which the orders of Easy Digital Downloads purge the whole cache once at their arrival.
+	 */
+	private const EDD_ORDER_PURGE_INTERVAL = 5 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Option with the Unix time of the last purge for orders. Not a transient: with a persistent
+	 * object cache, a purge that is set to flush the object cache would remove it.
+	 */
+	private const EDD_ORDER_PURGE_TIME = 'swcfpc_edd_order_purge_time';
+
+	/**
+	 * Cron hook of the purge for the orders that arrive within the interval after a purge.
+	 */
+	private const EDD_DEFERRED_PURGE_HOOK = 'swcfpc_edd_deferred_purge';
 
 	public function init(): void {
 		$settings = Settings_Store::get_instance();
@@ -121,6 +138,7 @@ class Third_Party_Integrations implements Module_Interface {
 		// EDD
 		if ( $settings->get( Third_Party::SETTING_EDD_AUTO_PURGE_PAYMENT_ADD, 0 ) > 0 ) {
 			add_action( 'edd_built_order', [ $this, 'edd_purge_cache_on_payment_add' ], PHP_INT_MAX );
+			add_action( self::EDD_DEFERRED_PURGE_HOOK, [ $this, 'edd_purge_cache_for_orders' ] );
 		}
 
 		// Nginx Helper
@@ -422,7 +440,7 @@ class Third_Party_Integrations implements Module_Interface {
 
 		$current_action = function_exists( 'current_action' ) ? current_action() : '';
 
-		Cache_Controller::purge_urls( [ get_permalink( $post_id ) ] );
+		Cache_Controller::purge_urls( Cache_Invalidation_Hooks::get_post_page_links( $post_id ) );
 
 		Logger::log( 'third_party_integrations::litespeed_single_post_hooks', "Purge cache for only post {$post_id} - Fired action: {$current_action}" );
 
@@ -478,7 +496,7 @@ class Third_Party_Integrations implements Module_Interface {
 
 		$current_action = function_exists( 'current_action' ) ? current_action() : '';
 
-		Cache_Controller::purge_urls( [ get_permalink( $post_id ) ] );
+		Cache_Controller::purge_urls( Cache_Invalidation_Hooks::get_post_page_links( (int) $post_id ) );
 
 		Logger::log( 'third_party_integrations::yasr_hooks', "Purge cache for only post {$post_id} - Fired action: {$current_action}" );
 
@@ -518,7 +536,7 @@ class Third_Party_Integrations implements Module_Interface {
 
 		$current_action = function_exists( 'current_action' ) ? current_action() : '';
 
-		Cache_Controller::purge_urls( [ get_permalink( $post_id ) ] );
+		Cache_Controller::purge_urls( Cache_Invalidation_Hooks::get_post_page_links( $post_id ) );
 
 		Logger::log( 'third_party_integrations::spl_purge_single_post', "Purge cache for only post {$post_id} - Fired action: {$current_action}" );
 
@@ -553,9 +571,66 @@ class Third_Party_Integrations implements Module_Interface {
 		Logger::log( 'third_party_integrations::purge_on_plugin_update', "Purge whole cache (fired action: {$current_action})" );
 	}
 
+	/**
+	 * Purge the whole cache for a new order, at most once per interval.
+	 *
+	 * Any visitor can place orders, for a free download even without paying, so the first order purges
+	 * at once and those that follow within the interval share one later purge.
+	 */
 	public function edd_purge_cache_on_payment_add(): void {
+		$last_purge = (int) get_option( self::EDD_ORDER_PURGE_TIME );
+
+		if ( time() - $last_purge < self::EDD_ORDER_PURGE_INTERVAL || ! $this->claim_edd_order_purge( $last_purge ) ) {
+			// A pending deferred purge already runs after this order.
+			Helpers::schedule_event_once( self::EDD_DEFERRED_PURGE_HOOK, time() + self::EDD_ORDER_PURGE_INTERVAL );
+
+			return;
+		}
+
+		$this->edd_purge_cache_for_orders();
+	}
+
+	/**
+	 * Store the time of a purge for orders, unless another order did since the time was read.
+	 *
+	 * Orders that arrive together all read the same earlier time; the one whose update changes it
+	 * is the one that purges.
+	 *
+	 * @param int $last_purge Unix time of the last purge, as read by this request.
+	 *
+	 * @return bool Whether this request may purge.
+	 */
+	private function claim_edd_order_purge( int $last_purge ): bool {
+		global $wpdb;
+
+		// The update below needs a row to decide on. add_option() would replace the one another order just added.
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')",
+				self::EDD_ORDER_PURGE_TIME
+			)
+		);
+
+		$claimed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %d WHERE option_name = %s AND option_value = %s",
+				time(),
+				self::EDD_ORDER_PURGE_TIME,
+				(string) $last_purge
+			)
+		);
+
+		// Both statements bypass the options API, which may hold the option as missing or with its earlier value.
+		wp_cache_delete( self::EDD_ORDER_PURGE_TIME, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+
+		return 1 === $claimed;
+	}
+
+	public function edd_purge_cache_for_orders(): void {
 		$current_action = function_exists( 'current_action' ) ? current_action() : '';
 
+		update_option( self::EDD_ORDER_PURGE_TIME, time(), false );
 		Cache_Controller::purge_all();
 		Logger::log( 'third_party_integrations::edd_purge_cache_on_payment_add', "Purge whole cache (fired action: {$current_action})" );
 	}
@@ -609,11 +684,7 @@ class Third_Party_Integrations implements Module_Interface {
 				continue;
 			}
 
-			$single_url = get_permalink( $product_id );
-
-			if ( $single_url !== false ) {
-				$urls[] = $single_url;
-			}
+			$urls = array_merge( $urls, Cache_Invalidation_Hooks::get_post_page_links( (int) $product_id ) );
 		}
 
 		if ( count( $urls ) > 0 ) {

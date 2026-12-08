@@ -7,8 +7,15 @@ use SPC\Modules\Dashboard;
 use SPC\Services\Settings_Store;
 
 class Helpers {
+	private static bool $writing_cron = false;
 
 	private const BYPASS_CACHE_REASON_HEADER = 'X-WP-CF-Super-Cache-Disabled-Reason';
+
+	private const OPTION_LOCK_WAIT_SECONDS = 5;
+
+	private const OPTION_LOCK_STALE_SECONDS = 30;
+
+	private const OPTION_WRITE_ATTEMPTS = 5;
 
 	/**
 	 * Check if the request is a cacheable request
@@ -18,7 +25,8 @@ class Helpers {
 	 * @return void
 	 */
 	public static function bypass_reason_header( $reason = '' ) {
-		if ( empty( $reason ) ) {
+		// Output-buffer and shutdown callbacks can call this after a flush.
+		if ( empty( $reason ) || headers_sent() ) {
 			return;
 		}
 
@@ -349,7 +357,7 @@ class Helpers {
 	}
 
 	/**
-	 * Whether a request URI points at an XML sitemap or a sitemap stylesheet of an SEO plugin.
+	 * Whether a request URI points at a plain-permalink core sitemap or an SEO plugin sitemap.
 	 *
 	 * Matches the index files `/sitemap.xml` (All in One SEO, Jetpack), `/sitemap_index.xml`
 	 * (Yoast, Rank Math) and `/sitemaps.xml` (SEOPress), sub-sitemaps such as `/post-sitemap.xml`
@@ -361,9 +369,60 @@ class Helpers {
 	 * @return bool
 	 */
 	public static function is_sitemap_request_uri( string $request_uri ): bool {
+		parse_str( (string) parse_url( $request_uri, PHP_URL_QUERY ), $query );
+
+		foreach ( [ 'sitemap', 'sitemap-stylesheet' ] as $key ) {
+			if ( isset( $query[ $key ] ) && is_string( $query[ $key ] ) && '' !== $query[ $key ] ) {
+				return true;
+			}
+		}
+
 		$path = (string) parse_url( $request_uri, PHP_URL_PATH );
 
 		return (bool) preg_match( '#/(?:sitemap|sitemap_index|sitemaps)\.xml$|[a-z0-9]-sitemap[0-9]*\.xml$|/sitemaps(?:_video)?_xsl\.xsl$#i', $path );
+	}
+
+	/**
+	 * Whether a URI matches one of the "Exclude pages" keywords. The keyword `/` is the home page
+	 * only; any other keyword matches anywhere in the URI.
+	 *
+	 * @param string                  $uri      Path with its query string.
+	 * @param array<array-key, mixed> $keywords Keywords as stored in the setting.
+	 *
+	 * @return bool
+	 */
+	public static function uri_matches_page_keywords( string $uri, array $keywords ): bool {
+		foreach ( $keywords as $keyword ) {
+			$keyword = trim( (string) $keyword );
+
+			if ( '/' === $keyword ? self::is_home_uri( $uri ) : ( '' !== $keyword && false !== strpos( $uri, $keyword ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Whether a URI is the home page: the home path, with no WordPress query var (`?p=`, `?s=`)
+	 * that would load another page.
+	 *
+	 * @param string $uri Path with its query string.
+	 *
+	 * @return bool
+	 */
+	private static function is_home_uri( string $uri ): bool {
+		global $wp;
+
+		$parts = explode( '?', $uri, 2 );
+
+		if ( untrailingslashit( $parts[0] ) !== untrailingslashit( (string) parse_url( self::home_url(), PHP_URL_PATH ) ) ) {
+			return false;
+		}
+
+		parse_str( $parts[1] ?? '', $query );
+
+		return ! $wp instanceof \WP || [] === array_intersect( array_keys( $query ), $wp->public_query_vars );
 	}
 
 	/**
@@ -469,7 +528,28 @@ class Helpers {
 			return $host;
 		}
 
-		return $host . '_' . preg_replace( '/[^A-Za-z0-9_-]+/', '-', $path );
+		return $host . '_' . self::get_subsite_directory_suffix( $path );
+	}
+
+	/**
+	 * Get the part of a path-based subsite's content directory name that comes from its path.
+	 *
+	 * Letters, digits, `_` and `-` are kept, and every other byte becomes `.` and its two hex digits,
+	 * so no two paths share a directory: `a/b` gives `a.2fb`, `a-b` stays `a-b`. The drop-in and
+	 * uninstall.php build the same name themselves.
+	 *
+	 * @param string $path Site path without its leading and trailing slashes.
+	 *
+	 * @return string
+	 */
+	public static function get_subsite_directory_suffix( string $path ): string {
+		return (string) preg_replace_callback(
+			'/[^A-Za-z0-9_-]/',
+			static function ( array $matches ): string {
+				return '.' . bin2hex( $matches[0] );
+			},
+			$path
+		);
 	}
 
 	/**
@@ -499,21 +579,41 @@ class Helpers {
 			return;
 		}
 
-		$file     = self::get_multisite_paths_manifest_file();
-		$decoded  = file_exists( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : [];
-		$manifest = is_array( $decoded ) ? $decoded : [];
+		$file    = self::get_multisite_paths_manifest_file();
+		$decoded = file_exists( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : [];
 
-		if ( empty( $manifest[ $host ] ) || ! is_array( $manifest[ $host ] ) ) {
-			$manifest[ $host ] = [];
-		}
-
-		if ( in_array( $path, $manifest[ $host ], true ) ) {
+		// Unlocked check first: bootstrap calls this on every request.
+		if ( is_array( $decoded ) && ! empty( $decoded[ $host ] ) && is_array( $decoded[ $host ] ) && in_array( $path, $decoded[ $host ], true ) ) {
 			return;
 		}
 
-		$manifest[ $host ][] = $path;
+		self::update_multisite_paths_manifest(
+			static function ( array $manifest ) use ( $host, $path ): array {
+				if ( empty( $manifest[ $host ] ) || ! is_array( $manifest[ $host ] ) ) {
+					$manifest[ $host ] = [];
+				}
 
-		file_put_contents( $file, wp_json_encode( $manifest ), LOCK_EX );
+				if ( ! in_array( $path, $manifest[ $host ], true ) ) {
+					$manifest[ $host ][] = $path;
+				}
+
+				return $manifest;
+			}
+		);
+	}
+
+	/**
+	 * A suffix for the name of a temporary file, so that concurrent requests stage their own copies.
+	 *
+	 * It is the process id, or a unique id where getmypid() is disabled, as it commonly is on
+	 * hardened hosts. A caller that needs the same name twice keeps the first result.
+	 *
+	 * @return string
+	 */
+	public static function get_temp_file_suffix(): string {
+		$process_id = function_exists( 'getmypid' ) ? getmypid() : false;
+
+		return false === $process_id ? uniqid( '', true ) : (string) $process_id;
 	}
 
 	/**
@@ -553,6 +653,22 @@ class Helpers {
 	}
 
 	/**
+	 * Create the content directory when missing, otherwise make sure the multisite manifest lists it.
+	 *
+	 * @return void
+	 */
+	public static function ensure_plugin_content_dir(): void {
+		if ( ! file_exists( self::get_plugin_content_dir() ) ) {
+			self::create_plugin_content_dir();
+
+			return;
+		}
+
+		// A folder left behind by a failed cleanup was deregistered on deactivation.
+		self::register_multisite_path();
+	}
+
+	/**
 	 * Delete the plugin's host-scoped content directory recursively.
 	 *
 	 * @return void
@@ -564,6 +680,7 @@ class Helpers {
 			self::delete_directory_recursive( $path );
 		}
 
+		// Always deregister, even if files remain, so the drop-in stops serving this subsite's leftover cache.
 		self::deregister_multisite_path();
 	}
 
@@ -591,48 +708,113 @@ class Helpers {
 			return;
 		}
 
-		$decoded  = json_decode( (string) file_get_contents( $file ), true );
-		$manifest = is_array( $decoded ) ? $decoded : [];
+		self::update_multisite_paths_manifest(
+			static function ( array $manifest ) use ( $host, $path ): array {
+				if ( empty( $manifest[ $host ] ) || ! is_array( $manifest[ $host ] ) ) {
+					return $manifest;
+				}
 
-		if ( empty( $manifest[ $host ] ) || ! is_array( $manifest[ $host ] ) ) {
-			return;
-		}
+				$manifest[ $host ] = array_values( array_diff( $manifest[ $host ], [ $path ] ) );
 
-		$manifest[ $host ] = array_values( array_diff( $manifest[ $host ], [ $path ] ) );
+				if ( empty( $manifest[ $host ] ) ) {
+					unset( $manifest[ $host ] );
+				}
 
-		if ( empty( $manifest[ $host ] ) ) {
-			unset( $manifest[ $host ] );
-		}
-
-		file_put_contents( $file, wp_json_encode( $manifest ), LOCK_EX );
+				return $manifest;
+			}
+		);
 	}
 
 	/**
-	 * Delete a directory and everything under it.
+	 * Apply a change to the multisite-paths manifest, holding an exclusive lock from the read to the write.
+	 *
+	 * @param callable(array<string, mixed>): array<string, mixed> $change Receives the stored manifest, returns the new one.
+	 *
+	 * @return void
+	 */
+	private static function update_multisite_paths_manifest( callable $change ): void {
+		$handle = fopen( self::get_multisite_paths_manifest_file(), 'c+b' );
+
+		if ( false === $handle ) {
+			return;
+		}
+
+		if ( flock( $handle, LOCK_EX ) ) {
+			$decoded  = json_decode( (string) stream_get_contents( $handle ), true );
+			$manifest = is_array( $decoded ) ? $decoded : [];
+			$updated  = $change( $manifest );
+
+			if ( $updated !== $manifest ) {
+				ftruncate( $handle, 0 );
+				rewind( $handle );
+				fwrite( $handle, (string) wp_json_encode( $updated ) );
+				fflush( $handle );
+			}
+
+			flock( $handle, LOCK_UN );
+		}
+
+		fclose( $handle );
+	}
+
+	/**
+	 * Read the names of the entries of a directory, none when it cannot be read.
+	 *
+	 * The directory is read as it is named. The plugin's directories are named after the host, and
+	 * `glob()` takes the brackets of an IPv6 host in a path for a pattern.
+	 *
+	 * @param string $directory Directory to read.
+	 *
+	 * @return \Generator<int, string>
+	 */
+	public static function read_directory( string $directory ): \Generator {
+		$handle = is_readable( $directory ) ? opendir( $directory ) : false;
+
+		if ( false === $handle ) {
+			return;
+		}
+
+		$name = readdir( $handle );
+
+		while ( false !== $name ) {
+			yield $name;
+
+			$name = readdir( $handle );
+		}
+
+		closedir( $handle );
+	}
+
+	/**
+	 * Delete a directory and everything under it, skipping entries that cannot be read or removed.
 	 *
 	 * @param string $dir Directory to delete.
 	 *
-	 * @return bool
+	 * @return bool Whether the directory no longer exists.
 	 */
 	public static function delete_directory_recursive( $dir ) {
 		if ( ! class_exists( 'RecursiveDirectoryIterator' ) || ! class_exists( 'RecursiveIteratorIterator' ) ) {
 			return false;
 		}
 
-		$it    = new \RecursiveDirectoryIterator( $dir, \RecursiveDirectoryIterator::SKIP_DOTS );
-		$files = new \RecursiveIteratorIterator( $it, \RecursiveIteratorIterator::CHILD_FIRST );
+		try {
+			$it    = new \RecursiveDirectoryIterator( $dir, \RecursiveDirectoryIterator::SKIP_DOTS );
+			$files = new \RecursiveIteratorIterator( $it, \RecursiveIteratorIterator::CHILD_FIRST, \RecursiveIteratorIterator::CATCH_GET_CHILD );
 
-		foreach ( $files as $file ) {
-			if ( $file->isDir() ) {
-				rmdir( $file->getRealPath() );
-			} else {
-				unlink( $file->getRealPath() );
+			foreach ( $files as $file ) {
+				if ( $file->isDir() ) {
+					@rmdir( $file->getRealPath() );
+				} else {
+					@unlink( $file->getRealPath() );
+				}
 			}
+
+			@rmdir( $dir );
+		} catch ( \UnexpectedValueException $e ) {
+			// Unreadable or already removed; the result below reports what is left.
 		}
 
-		rmdir( $dir );
-
-		return true;
+		return ! file_exists( $dir );
 	}
 
 	/**
@@ -702,10 +884,13 @@ class Helpers {
 			return $current_url;
 		}
 		/**
-		 * If the current url does not start with the host, add the host to the current url.
+		 * Only the site root is normalized to the host name. Any other URL is a path and gets the
+		 * host added, also when the path itself starts with the host name (`/example.org/`).
 		 * The scheme is just to normalize the url.
 		 */
-		return strpos( $current_url, $host ) === 0 ? "http://{$current_url}" : "http://{$host}/{$current_url}";
+		$is_site_root = '' === trim( explode( '?', $_SERVER['REQUEST_URI'] ?? '', 2 )[0], '/' );
+
+		return $is_site_root && strpos( $current_url, $host ) === 0 ? "http://{$current_url}" : "http://{$host}/{$current_url}";
 	}
 	/**
 	 * Get the url id.
@@ -764,7 +949,7 @@ class Helpers {
 	 * @return bool
 	 */
 	public static function is_api_request() {
-		$rest_base    = trim( parse_url( rest_url(), PHP_URL_PATH ), '/' );
+		$rest_base    = trim( (string) parse_url( self::get_rest_url(), PHP_URL_PATH ), '/' );
 		$request_path = trim( $_SERVER['REQUEST_URI'] ?? '', '/' );
 
 		if ( ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || strpos( $request_path, $rest_base ) === 0 ) {
@@ -780,6 +965,32 @@ class Helpers {
 		}
 
 		return false;
+	}
+
+	/**
+	 * The REST API URL, also while plugins load.
+	 *
+	 * rest_url() reads the rewrite rules, which WordPress sets up after plugins_loaded. Until then the URL
+	 * is built the way rest_url() builds it, without its filter.
+	 *
+	 * @return string
+	 */
+	private static function get_rest_url(): string {
+		global $wp_rewrite;
+
+		if ( $wp_rewrite instanceof \WP_Rewrite ) {
+			return rest_url();
+		}
+
+		$permalink_structure = (string) get_option( 'permalink_structure' );
+
+		if ( '' === $permalink_structure ) {
+			return home_url( '/index.php?rest_route=/' );
+		}
+
+		$index = preg_match( '#^/*index\.php#', $permalink_structure ) ? 'index.php/' : '';
+
+		return home_url( $index . rest_get_url_prefix() . '/' );
 	}
 
 	/**
@@ -935,5 +1146,286 @@ class Helpers {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Load an option's stored value into this request's cache, replacing the copy read earlier.
+	 *
+	 * Read it before a read-merge-write: update_option() saves the whole value, so a change another
+	 * request made after this request first read the option would otherwise be lost.
+	 *
+	 * @param non-empty-string $option Option name.
+	 *
+	 * @return void
+	 */
+	public static function refresh_option_cache( string $option ): void {
+		global $wpdb;
+
+		if ( wp_using_ext_object_cache() ) {
+			// The shared cache is updated on each write; refetch past the request-local copy.
+			wp_cache_get( 'alloptions', 'options', true );
+			wp_cache_get( 'notoptions', 'options', true );
+			wp_cache_get( $option, 'options', true );
+			return;
+		}
+
+		$value      = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
+		$alloptions = wp_load_alloptions();
+
+		if ( array_key_exists( $option, $alloptions ) ) {
+			if ( null === $value ) {
+				unset( $alloptions[ $option ] );
+			} else {
+				$alloptions[ $option ] = $value;
+			}
+
+			wp_cache_set( 'alloptions', $alloptions, 'options' );
+		}
+
+		wp_cache_delete( $option, 'options' );
+
+		$notoptions = wp_cache_get( 'notoptions', 'options' );
+
+		if ( null !== $value && is_array( $notoptions ) && isset( $notoptions[ $option ] ) ) {
+			unset( $notoptions[ $option ] );
+			wp_cache_set( 'notoptions', $notoptions, 'options' );
+		}
+	}
+
+	/**
+	 * Drop this request's cached copy of a network option, so the next read loads the stored value.
+	 *
+	 * @param non-empty-string $option Network option name.
+	 *
+	 * @return void
+	 */
+	public static function refresh_network_option_cache( string $option ): void {
+		$network_id = get_current_network_id();
+
+		wp_cache_delete( "{$network_id}:{$option}", 'site-options' );
+
+		$notoptions = wp_cache_get( "{$network_id}:notoptions", 'site-options' );
+
+		if ( is_array( $notoptions ) && isset( $notoptions[ $option ] ) ) {
+			unset( $notoptions[ $option ] );
+			wp_cache_set( "{$network_id}:notoptions", $notoptions, 'site-options' );
+		}
+	}
+
+	/**
+	 * Run a read-merge-write of an option while holding its lock row.
+	 *
+	 * When the lock stays busy past the wait, the write runs only if the option is unchanged since
+	 * the callback read it, and the callback reruns otherwise.
+	 *
+	 * @param non-empty-string  $option        Option the callback reads and saves.
+	 * @param string            $initial_value Serialized value stored when the option is missing.
+	 * @param callable(): ?bool $callback      Read-merge-write returning the update_option() result.
+	 *
+	 * @return bool|null
+	 */
+	public static function with_option_lock( string $option, string $initial_value, callable $callback ): ?bool {
+		$lock_option = $option . '_lock';
+		$deadline    = microtime( true ) + self::OPTION_LOCK_WAIT_SECONDS;
+		$acquired    = self::acquire_option_lock( $lock_option );
+
+		while ( ! $acquired && microtime( true ) < $deadline ) {
+			usleep( 50000 );
+			$acquired = self::acquire_option_lock( $lock_option );
+		}
+
+		if ( ! $acquired ) {
+			return self::with_option_retry( $option, $initial_value, $callback );
+		}
+
+		// Still value-checked: a request whose wait timed out can save while this one holds the lock.
+		try {
+			return self::with_option_retry( $option, $initial_value, $callback );
+		} finally {
+			global $wpdb;
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", $lock_option ) );
+		}
+	}
+
+	/**
+	 * Schedule an event unless one exists for the hook, judged from the stored cron array.
+	 *
+	 * @param non-empty-string $hook       Event hook.
+	 * @param int              $timestamp  First run, Unix time.
+	 * @param string           $recurrence Schedule name, or '' for a single event.
+	 * @param list<string>     $args       Arguments passed to the event callback.
+	 *
+	 * @return bool|null Null when an event already exists, else whether scheduling succeeded.
+	 */
+	public static function schedule_event_once( string $hook, int $timestamp, string $recurrence = '', array $args = [] ): ?bool {
+		return self::with_cron_retry(
+			static function () use ( $hook, $timestamp, $recurrence, $args ): ?bool {
+				if ( false !== wp_next_scheduled( $hook, $args ) ) {
+					return null;
+				}
+
+				$scheduled = '' === $recurrence ? wp_schedule_single_event( $timestamp, $hook, $args ) : wp_schedule_event( $timestamp, $recurrence, $hook, $args );
+
+				return true === $scheduled;
+			}
+		);
+	}
+
+	/**
+	 * Clear events without replacing cron changes made by an overlapping request.
+	 *
+	 * @param non-empty-string $hook Event hook with no arguments.
+	 *
+	 * @return bool Whether every matching event was cleared.
+	 */
+	public static function clear_scheduled_hook( string $hook ): bool {
+		return true === self::with_cron_retry(
+			static function () use ( $hook ): bool {
+				return false !== wp_clear_scheduled_hook( $hook );
+			}
+		);
+	}
+
+	/**
+	 * Initialize a missing option without overwriting a value inserted by another request.
+	 *
+	 * @param non-empty-string $option Option name.
+	 * @param string           $value  Serialized database value.
+	 *
+	 * @return bool Whether initialization succeeded, including an already existing option.
+	 */
+	public static function initialize_option( string $option, string $value ): bool {
+		global $wpdb;
+
+		$result = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'yes')", $option, $value ) );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		wp_cache_delete( $option, 'options' );
+
+		return false !== $result;
+	}
+
+	/**
+	 * Keep core's cron validation, filters and cache updates, but reject stale database writes.
+	 *
+	 * @param callable(): ?bool $callback Cron operation to retry after a conflicting write.
+	 *
+	 * @return bool|null
+	 */
+	public static function with_cron_retry( callable $callback ): ?bool {
+		if ( self::$writing_cron ) {
+			return $callback();
+		}
+
+		self::$writing_cron = true;
+		try {
+			return self::with_option_retry( 'cron', serialize( [ 'version' => 2 ] ), $callback );
+		} finally {
+			self::$writing_cron = false;
+		}
+	}
+
+	/**
+	 * Run a read-merge-write of an option, saving only when the stored value is still the one read.
+	 *
+	 * @param non-empty-string  $option        Option the callback reads and saves.
+	 * @param string            $initial_value Serialized value stored when the option is missing.
+	 * @param callable(): ?bool $callback      Operation to rerun after a conflicting write.
+	 *
+	 * @return bool|null
+	 */
+	private static function with_option_retry( string $option, string $initial_value, callable $callback ): ?bool {
+		global $wpdb;
+
+		$result = false;
+		$suffix = $wpdb->remove_placeholder_escape( $wpdb->prepare( 'WHERE `option_name` = %s', $option ) );
+
+		for ( $attempt = 0; $attempt < self::OPTION_WRITE_ATTEMPTS; ++$attempt ) {
+			self::refresh_option_cache( $option );
+
+			if ( false === get_option( $option ) && ! self::initialize_option( $option, $initial_value ) ) {
+				return false;
+			}
+
+			$snapshot = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
+
+			if ( null === $snapshot ) {
+				continue;
+			}
+
+			$attempted    = false;
+			$guard        = static function ( string $query ) use ( $wpdb, $suffix, &$snapshot, &$attempted ): string {
+				$prefix = "UPDATE `{$wpdb->options}` SET ";
+
+				if ( 0 !== strpos( $query, $prefix ) || substr( $query, -strlen( $suffix ) ) !== $suffix ) {
+					return $query;
+				}
+
+				$attempted = true;
+
+				return $query . $wpdb->remove_placeholder_escape( $wpdb->prepare( ' AND BINARY option_value = BINARY %s', $snapshot ) );
+			};
+			$record_write = static function ( $updated_option, $old_value, $value ) use ( $option, &$snapshot ): void {
+				if ( $option === $updated_option ) {
+					$snapshot = maybe_serialize( $value );
+				}
+			};
+			// The callback merges into the checked bytes, not a cached copy that can lag them; later filters still apply.
+			$read_checked = static function () use ( &$snapshot ) {
+				return maybe_unserialize( $snapshot );
+			};
+
+			add_filter( 'query', $guard, PHP_INT_MAX );
+			add_action( 'updated_option', $record_write, PHP_INT_MAX, 3 );
+			add_filter( "option_{$option}", $read_checked, PHP_INT_MIN );
+
+			try {
+				$result = $callback();
+			} finally {
+				remove_filter( 'query', $guard, PHP_INT_MAX );
+				remove_action( 'updated_option', $record_write, PHP_INT_MAX );
+				remove_filter( "option_{$option}", $read_checked, PHP_INT_MIN );
+			}
+
+			if ( ! $attempted || false !== $result ) {
+				return $result;
+			}
+		}
+
+		return $result;
+	}
+
+	/**
+	 * @param non-empty-string $lock_option Option name used as the lock row.
+	 *
+	 * @return bool
+	 */
+	private static function acquire_option_lock( string $lock_option ): bool {
+		global $wpdb;
+
+		$now = time();
+
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND CAST(option_value AS UNSIGNED) < %d", $lock_option, $now - self::OPTION_LOCK_STALE_SECONDS ) );
+
+		return 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $lock_option, (string) $now ) );
+	}
+
+	/**
+	 * Get the explicit port of a URL, ignoring the default port of its scheme.
+	 *
+	 * @param string $url URL.
+	 *
+	 * @return int|null The port, or null when it is missing or the default port of the scheme.
+	 */
+	public static function get_non_default_port( string $url ): ?int {
+		$port = wp_parse_url( $url, PHP_URL_PORT );
+
+		if ( ! is_int( $port ) ) {
+			return null;
+		}
+
+		$default_port = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ) === 'https' ? 443 : 80;
+
+		return $port === $default_port ? null : $port;
 	}
 }

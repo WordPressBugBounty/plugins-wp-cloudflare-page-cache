@@ -197,9 +197,18 @@ class Html_Cache implements Module_Interface {
 	 * @return list<string>
 	 */
 	private function get_cached_url_files(): array {
-		$files = glob( $this->get_directory() . '*.tmp' );
+		$directory = $this->get_directory();
+		$files     = [];
 
-		return is_array( $files ) ? $files : [];
+		foreach ( Helpers::read_directory( $directory ) as $name ) {
+			if ( '.' !== $name[0] && '.tmp' === substr( $name, -4 ) ) {
+				$files[] = $directory . $name;
+			}
+		}
+
+		sort( $files );
+
+		return $files;
 	}
 
 	/**
@@ -316,7 +325,7 @@ class Html_Cache implements Module_Interface {
 		}
 
 		// Restart the wait: a cleanup left from an earlier save can be due before the running requests finish.
-		wp_clear_scheduled_hook( self::CLEANUP_HOOK );
+		Helpers::clear_scheduled_hook( self::CLEANUP_HOOK );
 		$this->schedule_cleanup();
 	}
 
@@ -326,9 +335,7 @@ class Html_Cache implements Module_Interface {
 	 * @return void
 	 */
 	private function schedule_cleanup(): void {
-		if ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
-			wp_schedule_single_event( time() + 10 * MINUTE_IN_SECONDS, self::CLEANUP_HOOK );
-		}
+		Helpers::schedule_event_once( self::CLEANUP_HOOK, time() + 10 * MINUTE_IN_SECONDS );
 	}
 
 	/**
@@ -414,7 +421,13 @@ class Html_Cache implements Module_Interface {
 
 		$processed = 0;
 
-		foreach ( new \DirectoryIterator( $cache_path ) as $file_info ) {
+		try {
+			$files = new \DirectoryIterator( $cache_path );
+		} catch ( \UnexpectedValueException $e ) {
+			$files = [];
+		}
+
+		foreach ( $files as $file_info ) {
 			if ( ! $file_info->isFile() || $file_info->getExtension() !== 'tmp' ) {
 				continue;
 			}
@@ -447,12 +460,10 @@ class Html_Cache implements Module_Interface {
 	 * @return array<int, string>
 	 */
 	public function get_cached_urls_by_timestamp( $timestamp ) {
-		$cache_path = $this->init_directory();
-		$urls       = [];
+		$this->init_directory();
+		$urls = [];
 
-		// Get a list of all of the file names in the folder.
-		$files = glob( $cache_path . '/*.tmp' );
-		foreach ( $files as $single_file ) {
+		foreach ( $this->get_cached_url_files() as $single_file ) {
 			if ( is_file( $single_file ) ) {
 
 				list( $single_url, $single_timestamp ) = $this->parse_cache_file( $single_file );
@@ -471,12 +482,9 @@ class Html_Cache implements Module_Interface {
 	 * @return void
 	 */
 	public function delete_cached_urls_by_timestamp( $timestamp ) {
-		$cache_path = $this->init_directory();
+		$this->init_directory();
 
-		// Get a list of all of the file names in the folder.
-		$files = glob( $cache_path . '/*.tmp' );
-
-		foreach ( $files as $single_file ) {
+		foreach ( $this->get_cached_url_files() as $single_file ) {
 
 			if ( is_file( $single_file ) ) {
 
@@ -499,11 +507,9 @@ class Html_Cache implements Module_Interface {
 			return false;
 		}
 
-		$cache_path = $this->init_directory();
-		// Get a list of all of the file names in the folder.
-		$files = glob( $cache_path . '/*.tmp' );
+		$this->init_directory();
 
-		foreach ( $files as $single_file ) {
+		foreach ( $this->get_cached_url_files() as $single_file ) {
 			if ( is_file( $single_file ) ) {
 
 				$file_parts = $this->parse_cache_file( $single_file );

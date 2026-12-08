@@ -414,6 +414,9 @@ class WP_CLI extends \WP_CLI_Command implements Module_Interface {
 			\WP_CLI::error( $error );
 		}
 
+		/** This action is documented in src/Modules/Rest_Server.php */
+		do_action( 'swcfpc_cache_layer_purged_all', 'cloudflare' );
+
 		\WP_CLI::success( __( 'Cache purged successfully.', 'wp-cloudflare-page-cache' ) );
 	}
 
@@ -430,6 +433,9 @@ class WP_CLI extends \WP_CLI_Command implements Module_Interface {
 		if ( ! $varnish_handler->purge_whole_cache( $error ) ) {
 			\WP_CLI::error( $error );
 		}
+
+		/** This action is documented in src/Modules/Rest_Server.php */
+		do_action( 'swcfpc_cache_layer_purged_all', 'varnish' );
 
 		\WP_CLI::success( __( 'Cache purged successfully.', 'wp-cloudflare-page-cache' ) );
 	}

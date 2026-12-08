@@ -6,6 +6,7 @@ use SPC\Constants;
 use DateTime;
 use DateTimeZone;
 use SPC\Services\Metrics;
+use SPC\Utils\Helpers;
 
 class Metrics_Cleanup implements Module_Interface {
 	const HOOK = 'spc/prune_metric_files';
@@ -43,7 +44,7 @@ class Metrics_Cleanup implements Module_Interface {
 	}
 
 	/**
-	 * Delete old bucket files based on their hour‐stamp.
+	 * Delete the bucket files that are older than the metrics window.
 	 *
 	 * @return void
 	 */
@@ -52,13 +53,21 @@ class Metrics_Cleanup implements Module_Interface {
 			return;
 		}
 
-		$cfg               = Metrics::get_config();
-		$window_hours      = isset( $cfg['window'] ) ? max( 1, (int) $cfg['window'] ) : 24;
+		$cfg = Metrics::get_config();
+
+		self::prune_directory( SPC_METRICS_DIR, isset( $cfg['window'] ) ? max( 1, (int) $cfg['window'] ) : 24 );
+	}
+
+	/**
+	 * Delete the bucket files of a directory whose hour-stamp is older than a number of hours.
+	 *
+	 * @param string $directory    Metrics directory.
+	 * @param int    $window_hours Hours of buckets to keep.
+	 */
+	public static function prune_directory( string $directory, int $window_hours ): void {
 		$cutoff_in_seconds = time() - $window_hours * HOUR_IN_SECONDS;
 
-		foreach ( glob( SPC_METRICS_DIR . '/*.txt' ) as $file ) {
-			$base = basename( $file );
-
+		foreach ( Helpers::read_directory( $directory ) as $base ) {
 			// Extract 10-digit hour stamp: hit_2025061213.txt -> 2025061213
 			if ( ! preg_match( '/^(?:hit|miss)_(\d{10})\.txt$/', $base, $m ) ) {
 				continue;
@@ -74,7 +83,7 @@ class Metrics_Cleanup implements Module_Interface {
 				continue;
 			}
 
-			@unlink( $file );
+			@unlink( $directory . '/' . $base );
 		}
 	}
 }

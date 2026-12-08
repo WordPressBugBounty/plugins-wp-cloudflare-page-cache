@@ -475,12 +475,11 @@ class Cache_Controller implements Module_Interface {
 			}
 		} else {
 			$cloudflare = new Cloudflare_Integration();
-			if ( $cloudflare->is_enabled() && ! $cloudflare->purge_cache( $error ) ) {
-				Logger::log( 'cache_controller::purge_all', "Unable to purge the whole Cloudflare cache due to error: {$error}" );
-				return false;
-			}
-
-			if ( $settings->get( Constants::SETTING_PURGE_ONLY_HTML, 0 ) > 0 ) {
+			if ( $cloudflare->is_enabled() && ! $cloudflare->purge_cache( $cloudflare_error ) ) {
+				// Keep the page list so the next purge retries these URLs, and purge the other caches anyway.
+				Logger::log( 'cache_controller::purge_all', "Unable to purge the whole Cloudflare cache due to error: {$cloudflare_error}" );
+				$cloudflare_purged = false;
+			} elseif ( $settings->get( Constants::SETTING_PURGE_ONLY_HTML, 0 ) > 0 ) {
 				Loader::get()->html_cache()->delete_all_cached_urls();
 			}
 		}
@@ -626,19 +625,16 @@ class Cache_Controller implements Module_Interface {
 			Third_Party_Integrations::purge_wpengine_cache();
 		}
 
+		// A post's own pages are several URLs: purge them at the host, not its whole cache.
 		if ( $settings->get( Third_Party::SETTING_SPINUPWP_PURGE_ON_FLUSH, 0 ) > 0 ) {
-			if ( $count_urls > 1 ) {
-				Third_Party_Integrations::purge_spinupwp_cache();
-			} else {
-				Third_Party_Integrations::purge_spinupwp_cache_single_url( $urls[0] );
+			foreach ( $urls as $single_url ) {
+				Third_Party_Integrations::purge_spinupwp_cache_single_url( $single_url );
 			}
 		}
 
 		if ( $settings->get( Third_Party::SETTING_KINSTA_PURGE_ON_FLUSH, 0 ) > 0 ) {
-			if ( $count_urls > 1 ) {
-				Third_Party_Integrations::purge_kinsta_cache();
-			} else {
-				Third_Party_Integrations::purge_kinsta_cache_single_url( $urls[0] );
+			foreach ( $urls as $single_url ) {
+				Third_Party_Integrations::purge_kinsta_cache_single_url( $single_url );
 			}
 		}
 

@@ -62,6 +62,8 @@ class Loader {
 		$this->modules['cache_invalidation_hooks'] = new Cache_Invalidation_Hooks();
 		$this->modules['cache_buster']             = new Cache_Buster();
 		$this->modules['html_cache']               = new Html_Cache();
+		// Registers the defaults of the options the next module reads when it is set up.
+		$this->modules['third_party']              = new Third_Party();
 		$this->modules['third_party_integrations'] = new Third_Party_Integrations();
 		$this->modules['preloader_process']        = new Preloader_Process();
 		$this->modules['fallback_cache']           = new Fallback_Cache();
@@ -73,7 +75,6 @@ class Loader {
 		$this->modules['admin']                    = new Admin();
 		$this->modules['dashboard']                = new Dashboard();
 		$this->modules['rest_server']              = new Rest_Server();
-		$this->modules['third_party']              = new Third_Party();
 		$this->modules['metrics_cleanup']          = new Metrics_Cleanup();
 		$this->modules['action_scheduler_guard']   = new Action_Scheduler_Guard();
 		$this->modules['assets_manager']           = new Assets_Manager();
@@ -173,6 +174,10 @@ class Loader {
 	 * @return bool
 	 */
 	public static function is_cached_page() {
-		return function_exists( 'swcfpc_is_this_page_cachable' ) && \swcfpc_is_this_page_cachable();
+		if ( function_exists( 'swcfpc_is_this_page_cachable' ) ) {
+			return \swcfpc_is_this_page_cachable();
+		}
+
+		return Fallback_Cache::is_curl_mode_cacheable_request();
 	}
 }

@@ -13,14 +13,20 @@ delete_option( 'swcfpc_version' );
 delete_option( 'swcfpc_previous_version' );
 delete_option( 'swcfpc_preloader_lock' );
 delete_option( 'swcfpc_purge_cache_lock' );
+delete_option( 'swcfpc_purge_queue_pending' );
+delete_option( 'swcfpc_purge_queue_deactivating' );
 delete_option( 'swcfpc_fc_ttl_registry' );
+delete_option( 'swcfpc_fc_ttl_registry_lock' );
+delete_option( 'swcfpc_config_lock' );
 delete_option( 'swcfpc_advanced_cache_write_failed' );
 delete_option( 'cf_rule_update_failed' );
+delete_option( 'swcfpc_log_file_token' );
+delete_option( 'swcfpc_edd_order_purge_time' );
 
 $parts = parse_url( home_url() );
 
-if ( file_exists( WP_CONTENT_DIR . "/wp-cloudflare-super-page-cache/{$parts['host']}/debug.log" ) ) {
-	@unlink( WP_CONTENT_DIR . "/wp-cloudflare-super-page-cache/{$parts['host']}/debug.log" );
+foreach ( glob( WP_CONTENT_DIR . "/wp-cloudflare-super-page-cache/{$parts['host']}/debug*.log" ) ?: [] as $log_file ) {
+	@unlink( $log_file );
 }
 
 if ( defined( 'SWCFPC_ADVANCED_CACHE' ) ) {
@@ -47,44 +53,51 @@ if ( file_exists( $config_file_path ) && is_writable( $config_file_path ) ) {
 	} else if( empty( $config_contents ) ) {
 		error_log( 'WP Cloudflare Super Page Cache Uninstall: wp-config.php is empty' );
 	} else {
-		$config_file       = preg_split( '/\R/u', $config_contents );
-		$config_file_count = count( $config_file );
+		$config_file = preg_split( '/\r\n|\r|\n/', $config_contents );
 
-		// Get WP_CACHE constant define to remove
-		$constant = "define('WP_CACHE', false); // Added by WP Cloudflare Super Page Cache";
+		if ( false === $config_file ) {
+			error_log( 'WP Cloudflare Super Page Cache Uninstall: Unable to parse wp-config.php' );
+		} else {
+			$config_file_count = count( $config_file );
 
-		// Lets find out if the constant WP_CACHE is defined by our plugin
-		$is_wp_cache_exist = false;
+			// Get WP_CACHE constant define to remove
+			$constant = "define('WP_CACHE', false); // Added by WP Cloudflare Super Page Cache";
 
-		for ( $i = 0; $i < $config_file_count; ++$i ) {
+			// Lets find out if the constant WP_CACHE is defined by our plugin
+			$is_wp_cache_exist = false;
 
-			if ( ! preg_match( '/^define\(\s*\'([A-Z_]+)\',(.*)\)/', $config_file[ $i ], $match ) ) {
-				continue;
+			for ( $i = 0; $i < $config_file_count; ++$i ) {
+
+				if ( ! preg_match( '/^define\(\s*\'([A-Z_]+)\',(.*)\)/', $config_file[ $i ], $match ) ) {
+					continue;
+				}
+
+				if ( 'WP_CACHE' === $match[1] && strpos( $config_file[ $i ], 'Added by WP Cloudflare Super Page Cache' ) !== false ) {
+					$is_wp_cache_exist = true;
+					break;
+				}
 			}
 
-			if ( 'WP_CACHE' === $match[1] && strpos( $config_file[ $i ], 'Added by WP Cloudflare Super Page Cache' ) !== false ) {
-				$is_wp_cache_exist = true;
-				break;
-			}
-		}
+			// Only modify if our WP_CACHE define exists
+			if ( $is_wp_cache_exist ) {
+				$new_config_contents = preg_replace( '/(*ANYCRLF)^\s*define\(\s*\'WP_CACHE\'\s*,\s*([^\s\)]*)\s*\).+Added by WP Cloudflare Super Page Cache.*/m', '', $config_contents );
 
-		// Only modify if our WP_CACHE define exists
-		if ( $is_wp_cache_exist ) {
-			$new_config_contents = preg_replace( '/^\s*define\(\s*\'WP_CACHE\'\s*,\s*([^\s\)]*)\s*\).+Added by WP Cloudflare Super Page Cache.*/m', '', $config_contents );
-
-			// Check if preg_replace succeeded
-			if ( $new_config_contents === null ) {
-				error_log( 'WP Cloudflare Super Page Cache Uninstall: preg_replace failed with error: ' . preg_last_error() );
-			} else {
-				$wp_filesystem->put_contents( $config_file_path, $new_config_contents, FS_CHMOD_FILE );
+				// Check if preg_replace succeeded
+				if ( $new_config_contents === null ) {
+					error_log( 'WP Cloudflare Super Page Cache Uninstall: preg_replace failed with error: ' . preg_last_error() );
+				} else {
+					$wp_filesystem->put_contents( $config_file_path, $new_config_contents, FS_CHMOD_FILE );
+				}
 			}
 		}
 	}
 
 }
 
-$timestamp = wp_next_scheduled( 'swcfpc_cache_purge_cron' );
-wp_unschedule_event( $timestamp, 'swcfpc_cache_purge_cron' );
+if ( ! class_exists( \SPC\Utils\Helpers::class ) ) {
+	require_once __DIR__ . '/src/Utils/Helpers.php';
+}
+\SPC\Utils\Helpers::clear_scheduled_hook( 'swcfpc_cache_purge_cron' );
 
 foreach ( swcfpc_uninstall_get_all_site_directories() as $plugin_storage_path ) {
 	if ( file_exists( $plugin_storage_path ) ) {
@@ -103,44 +116,65 @@ if ( file_exists( $plugin_storage_main_path ) && is_directory_empty( $plugin_sto
 }
 
 /**
- * Resolve a single site's on-disk content directory from its home URL.
+ * Resolve a single site's on-disk content directories from its home URL: the
+ * current one and, for a path-based subsite, the one its path was folded into
+ * before paths were escaped, which another subsite may share.
+ *
+ * The current name is built here as SPC\Utils\Helpers::get_subsite_directory_suffix()
+ * builds it, since the active edition may have loaded an older Helpers class.
  *
  * @param string $home_url
  *
- * @return string
+ * @return list<string>
  */
-function swcfpc_uninstall_get_site_directory( $home_url ) {
+function swcfpc_uninstall_get_site_directories( string $home_url ): array {
 	$parts = parse_url( $home_url );
 	$host  = ! empty( $parts['host'] ) ? $parts['host'] : '';
+	$root  = WP_CONTENT_DIR . '/wp-cloudflare-super-page-cache/';
+	$path  = ( is_multisite() && ! is_subdomain_install() && isset( $parts['path'] ) ) ? trim( $parts['path'], '/' ) : '';
 
-	if ( is_multisite() && ! is_subdomain_install() ) {
-		$path = isset( $parts['path'] ) ? trim( $parts['path'], '/' ) : '';
-
-		if ( '' !== $path ) {
-			$host .= '_' . preg_replace( '/[^A-Za-z0-9_-]+/', '-', $path );
-		}
+	if ( '' === $path ) {
+		return [ $root . $host ];
 	}
 
-	return WP_CONTENT_DIR . "/wp-cloudflare-super-page-cache/{$host}";
+	$escaped = preg_replace_callback(
+		'/[^A-Za-z0-9_-]/',
+		static function ( array $matches ): string {
+			return '.' . bin2hex( $matches[0] );
+		},
+		$path
+	);
+
+	return [
+		$root . $host . '_' . $escaped,
+		$root . $host . '_' . preg_replace( '/[^A-Za-z0-9_-]+/', '-', $path ),
+	];
 }
 
 /**
- * Resolve every site's content directory on the network (just the current
+ * Resolve every site's content directories on the network (just the current
  * site's on non-multisite installs), so uninstall doesn't orphan subsites'
  * directories on multisite subdirectory installs.
  *
- * @return array<int, string>
+ * @return list<string>
  */
-function swcfpc_uninstall_get_all_site_directories() {
-	$directories = [ swcfpc_uninstall_get_site_directory( home_url() ) ];
+function swcfpc_uninstall_get_all_site_directories(): array {
+	$directories = swcfpc_uninstall_get_site_directories( home_url() );
 
 	if ( ! is_multisite() ) {
 		return $directories;
 	}
 
-	foreach ( get_sites( [ 'fields' => 'ids' ] ) as $site_id ) {
+	$site_ids = get_sites(
+		[
+			'fields' => 'ids',
+			'number' => 0,
+		]
+	);
+
+	foreach ( $site_ids as $site_id ) {
 		switch_to_blog( $site_id );
-		$directories[] = swcfpc_uninstall_get_site_directory( home_url() );
+		$directories = array_merge( $directories, swcfpc_uninstall_get_site_directories( home_url() ) );
 		restore_current_blog();
 	}
 
@@ -152,27 +186,35 @@ function delete_directory_recursive( $dir ) {
 		return false;
 	}
 
-	$it    = new RecursiveDirectoryIterator( $dir, RecursiveDirectoryIterator::SKIP_DOTS );
-	$files = new RecursiveIteratorIterator( $it, RecursiveIteratorIterator::CHILD_FIRST );
+	try {
+		$it    = new RecursiveDirectoryIterator( $dir, RecursiveDirectoryIterator::SKIP_DOTS );
+		$files = new RecursiveIteratorIterator( $it, RecursiveIteratorIterator::CHILD_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD );
 
-	foreach ( $files as $file ) {
+		foreach ( $files as $file ) {
 
-		if ( $file->isDir() ) {
-			rmdir( $file->getRealPath() );
-		} else {
-			unlink( $file->getRealPath() );
-		}   
+			if ( $file->isDir() ) {
+				@rmdir( $file->getRealPath() );
+			} else {
+				@unlink( $file->getRealPath() );
+			}
+		}
+
+		@rmdir( $dir );
+	} catch ( UnexpectedValueException $e ) {
+		// Unreadable or already removed; the result below reports what is left.
 	}
 
-	rmdir( $dir );
-
-	return true;
+	return ! file_exists( $dir );
 
 }
 
 
 function is_directory_empty( $dir ) { 
-	$handle = opendir( $dir );
+	$handle = @opendir( $dir );
+
+	if ( false === $handle ) {
+		return false;
+	}
 
 	while ( false !== ( $entry = readdir( $handle ) ) ) {
 		if ( $entry != '.' && $entry != '..' ) {

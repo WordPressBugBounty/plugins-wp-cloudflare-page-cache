@@ -206,17 +206,7 @@ class Metrics {
 		$count = 0;
 
 		if ( is_dir( self::$cache_directory ) ) {
-			$it = new RecursiveIteratorIterator(
-				new RecursiveDirectoryIterator(
-					self::$cache_directory,
-					FilesystemIterator::SKIP_DOTS | FilesystemIterator::FOLLOW_SYMLINKS
-				)
-			);
-			foreach ( $it as $f ) {
-				if ( $f->isFile() && strtolower( $f->getExtension() ) === 'html' ) {
-					$count++;
-				}
-			}
+			$count = iterator_count( self::cached_html_files() );
 		}
 
 		if ( $count === 0 ) {
@@ -244,21 +234,39 @@ class Metrics {
 		}
 
 		$bytes = 0;
-		$it    = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator(
-				self::$cache_directory,
-				FilesystemIterator::SKIP_DOTS | FilesystemIterator::FOLLOW_SYMLINKS
-			)
-		);
-		foreach ( $it as $f ) {
-			if ( $f->isFile() && strtolower( $f->getExtension() ) === 'html' ) {
-				$bytes += $f->getSize();
-			}
+		foreach ( self::cached_html_files() as $f ) {
+			$bytes += $f->getSize();
 		}
 
 		return [
 			'size' => $bytes > 0 ? $bytes : 'n/a',
 		];
+	}
+
+	/**
+	 * Cached *.html files under the cache directory, skipping directories that cannot be read.
+	 *
+	 * @return \Generator<int, \SplFileInfo>
+	 */
+	private static function cached_html_files(): \Generator {
+		try {
+			$it = new RecursiveIteratorIterator(
+				new RecursiveDirectoryIterator(
+					self::$cache_directory,
+					FilesystemIterator::SKIP_DOTS | FilesystemIterator::FOLLOW_SYMLINKS
+				),
+				RecursiveIteratorIterator::LEAVES_ONLY,
+				RecursiveIteratorIterator::CATCH_GET_CHILD
+			);
+
+			foreach ( $it as $f ) {
+				if ( $f->isFile() && strtolower( $f->getExtension() ) === 'html' ) {
+					yield $f;
+				}
+			}
+		} catch ( \UnexpectedValueException $e ) {
+			return;
+		}
 	}
 
 	/**

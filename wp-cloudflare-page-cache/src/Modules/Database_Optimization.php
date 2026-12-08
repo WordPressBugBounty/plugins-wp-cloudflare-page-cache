@@ -605,11 +605,12 @@ class Database_Optimization implements Module_Interface {
 				'',
 				function ( $batch ) {
 					$count = 0;
-					foreach ( $batch as $transient ) {
-						if ( strpos( $transient, '_site_transient_' ) !== false ) {
-							$count += $this->count_deletion( delete_site_transient( str_replace( '_site_transient_', '', $transient ) ) );
+					foreach ( $batch as $option_name ) {
+						// Only the start of the option name is the prefix: a transient's own name can hold the same text.
+						if ( 0 === strpos( $option_name, '_site_transient_' ) ) {
+							$count += $this->count_deletion( delete_site_transient( substr( $option_name, strlen( '_site_transient_' ) ) ) );
 						} else {
-							$count += $this->count_deletion( delete_transient( str_replace( '_transient_', '', $transient ) ) );
+							$count += $this->count_deletion( delete_transient( substr( $option_name, strlen( '_transient_' ) ) ) );
 						}
 					}
 					return $count;
@@ -870,10 +871,16 @@ class Database_Optimization implements Module_Interface {
 	 *
 	 * Maps Action Scheduler hooks to legacy hooks for backward compatibility.
 	 *
+	 * WordPress fires some of these hook names itself (`trashed_post`, `spam_comment`, `trashed_comment`),
+	 * always with an ID, also while Action Scheduler runs its queue. The actions scheduled by earlier
+	 * versions have no arguments.
+	 *
+	 * @param mixed ...$arguments Arguments the hook was fired with.
+	 *
 	 * @return void
 	 */
-	public function legacy_action_scheduler() {
-		if ( ! $this->is_action_scheduler() ) {
+	public function legacy_action_scheduler( ...$arguments ) {
+		if ( ! $this->is_action_scheduler() || [] !== $arguments ) {
 			return;
 		}
 

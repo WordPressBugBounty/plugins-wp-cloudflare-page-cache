@@ -4,6 +4,7 @@ namespace SPC\Services;
 
 use SPC\Constants;
 use SPC\Modules\Settings_Manager;
+use SPC\Utils\Helpers;
 
 class Settings_Store {
 	public const CONFIG_OPTION                   = 'swcfpc_config';
@@ -77,6 +78,11 @@ class Settings_Store {
 	 * @var array<string, bool>
 	 */
 	private $unreadable_encrypted_fields = [];
+
+	/**
+	 * Whether the next save replaces the stored config instead of merging into it.
+	 */
+	private bool $reset_pending = false;
 
 	/**
 	 * @var Settings_Manager
@@ -490,9 +496,8 @@ class Settings_Store {
 	 * Refresh the settings from the database.
 	 */
 	public function refresh() {
-		// Installs from before 4.5.6 may still hold the config double-serialized.
-		$stored_config                     = maybe_unserialize( get_option( self::CONFIG_OPTION, [] ) );
-		$this->stored_config               = is_array( $stored_config ) ? $stored_config : [];
+		$this->stored_config               = $this->read_stored_config();
+		$this->reset_pending               = false;
 		$this->config                      = [];
 		$this->unreadable_encrypted_fields = [];
 		$this->encryption_state_valid      = true;
@@ -542,6 +547,7 @@ class Settings_Store {
 		$this->unreadable_encrypted_fields     = [];
 		$this->encryption_state_valid          = true;
 		$this->advanced_cache_drop_in_repaired = false;
+		$this->reset_pending                   = true;
 
 		return $this;
 	}
@@ -550,8 +556,44 @@ class Settings_Store {
 	 * Save the config to the database.
 	 */
 	public function save() {
-		$stored_config = $this->stored_config;
+		$stored_config = [];
 
+		Helpers::with_option_lock(
+			self::CONFIG_OPTION,
+			serialize( [] ),
+			function () use ( &$stored_config ): bool {
+				Helpers::refresh_option_cache( self::CONFIG_OPTION );
+
+				$stored_config = $this->merge_changes( $this->reset_pending ? [] : $this->read_stored_config() );
+
+				return update_option( self::CONFIG_OPTION, $stored_config );
+			}
+		);
+
+		$this->update_encryption_sentinel( $stored_config );
+
+		$this->changed_settings = [];
+		$this->refresh();
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function read_stored_config(): array {
+		// Installs from before 4.5.6 may still hold the config double-serialized.
+		$stored_config = maybe_unserialize( get_option( self::CONFIG_OPTION, [] ) );
+
+		return is_array( $stored_config ) ? $stored_config : [];
+	}
+
+	/**
+	 * Apply this request's changes to the stored config, keeping keys other requests saved meanwhile.
+	 *
+	 * @param array<string, mixed> $stored_config Stored config, read under the save lock.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function merge_changes( array $stored_config ): array {
 		foreach ( $this->changed_settings as $key => $value ) {
 			if ( null === $value ) {
 				unset( $stored_config[ $key ] );
@@ -566,15 +608,13 @@ class Settings_Store {
 				continue;
 			}
 
-			if ( ! array_key_exists( $key, $stored_config ) || array_key_exists( $key, $this->changed_settings ) ) {
+			// Defaults must neither restore removed keys nor replace keys saved by another request.
+			if ( ( ! array_key_exists( $key, $this->stored_config ) && ! array_key_exists( $key, $stored_config ) ) || array_key_exists( $key, $this->changed_settings ) ) {
 				$stored_config[ $key ] = $this->prepare_value_for_storage( $key, $value );
 			}
 		}
 
-		update_option( self::CONFIG_OPTION, $stored_config );
-		$this->update_encryption_sentinel( $stored_config );
-		$this->changed_settings = [];
-		$this->refresh();
+		return $stored_config;
 	}
 
 	/**

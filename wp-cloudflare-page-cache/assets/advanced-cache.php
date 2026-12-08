@@ -320,13 +320,37 @@ function swcfpc_normalize_url( $url = null ) {
 	return swcfpc_fallback_cache_remove_url_parameters( $current_uri );
 }
 function swcfpc_fallback_cache_get_current_page_cache_key( $url = null ) {
-	
-	$replacements = [ '://', '/', '?', '#', '&', '.', ',', '@', '-', '\'', '"', '%', ' ', '\\', '=' ];
-	$cache_key = str_replace( $replacements, '_', swcfpc_normalize_url( $url ) );
-	$cache_key = trim( $cache_key, '_' );
-	$cache_key = sha1( $cache_key );
+	$path = is_null( $url ) ? explode( '?', $_SERVER['REQUEST_URI'], 2 )[0] : (string) parse_url( $url, PHP_URL_PATH );
 
-	return $cache_key . '.html';
+	return swcfpc_fallback_cache_get_file_name( (string) swcfpc_normalize_url( $url ), '' === trim( $path, '/' ) );
+}
+
+/**
+ * Name the cache file of a URL.
+ *
+ * The URL is hashed as it is, so two URLs do not share a file. Only the slashes around the path
+ * are left out (/page and /page/ are one page). A URL with a query string is named after the
+ * start of its page's name and the start of the query string's hash, so the entries of a page
+ * can be found from its name. Every name is 45 characters, the length the tag purge batches and
+ * the stored registries are sized for.
+ *
+ * @param string $normalized_url URL as swcfpc_normalize_url() returns it.
+ * @param bool   $is_site_root   Whether it is the site root, which is filed under the host name.
+ *
+ * @return string
+ */
+function swcfpc_fallback_cache_get_file_name( $normalized_url, $is_site_root ) {
+	$parts = explode( '?', $normalized_url, 2 );
+	$path  = trim( $parts[0], '/' );
+
+	// The leading slash keeps a path apart from the host name of the site root.
+	$name = sha1( $is_site_root ? $path : "/{$path}" );
+
+	if ( isset( $parts[1] ) ) {
+		$name = substr( $name, 0, 20 ) . '-' . substr( sha1( $parts[1] ), 0, 19 );
+	}
+
+	return "{$name}.html";
 }
 
 function swcfpc_get_unparsed_url( $parsed_url ) {
@@ -448,7 +472,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'aucid',
 				'auct',
 				'audience',
-				'author',
 				'awt_a',
 				'awt_l',
 				'awt_m',
@@ -597,7 +620,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'ksref',
 				'l',
 				'label',
-				'lang',
 				'ldtag_cl',
 				'level1',
 				'level2',
@@ -610,7 +632,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'ltclid',
 				'ltd',
 				'lucky',
-				'm',
 				'm?sales_kw',
 				'matomo_campaign',
 				'matomo_cid',
@@ -636,7 +657,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'ml_subscriber_hash',
 				'mobileOn',
 				'mode',
-				'moderation-hash',
 				'modernpatio',
 				'month',
 				'msID',
@@ -653,7 +673,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'murphybedstoday',
 				'mwprid',
 				'n',
-				'name',
 				'native_client',
 				'navua',
 				'nb',
@@ -683,9 +702,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'position',
 				'pp',
 				'pr',
-				'preview',
-				'preview_id',
-				'preview_nonce',
 				'prid',
 				'print',
 				'q',
@@ -702,7 +718,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'relatedposts_origin',
 				'relatedposts_position',
 				'remodel',
-				'replytocom',
 				'reverse-paginate',
 				'rid',
 				'rnd',
@@ -720,7 +735,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'scrape',
 				'script',
 				'scrlybrkr',
-				'search',
 				'sellid',
 				'sersafe',
 				'sfn_data',
@@ -771,7 +785,6 @@ function swcfpc_fallback_cache_remove_url_parameters( $url ) {
 				'tsig',
 				'turl',
 				'u',
-				'unapproved',
 				'up_auto_log',
 				'upage',
 				'updated-max',
@@ -998,7 +1011,24 @@ function swcfpc_resolve_multisite_subdirectory_path( $host ) {
 		return '';
 	}
 
-	return preg_replace( '/[^A-Za-z0-9_-]+/', '-', $best_match );
+	return swcfpc_get_subsite_directory_suffix( $best_match );
+}
+
+/**
+ * Same name as SPC\Utils\Helpers::get_subsite_directory_suffix(), which the drop-in cannot load.
+ *
+ * @param string $path Site path without its leading and trailing slashes.
+ *
+ * @return string
+ */
+function swcfpc_get_subsite_directory_suffix( string $path ): string {
+	return (string) preg_replace_callback(
+		'/[^A-Za-z0-9_-]/',
+		static function ( array $matches ): string {
+			return '.' . bin2hex( $matches[0] );
+		},
+		$path
+	);
 }
 
 function swcfpc_get_cache_base_path() {
@@ -1014,9 +1044,8 @@ function swcfpc_get_cache_base_path() {
 	if ( '' !== $subsite_suffix ) {
 		$subsite_path = WP_CONTENT_DIR . "/wp-cloudflare-super-page-cache/{$bare_host}_{$subsite_suffix}";
 
-		if ( file_exists( "{$subsite_path}/main_config.php" ) ) {
-			return $subsite_path;
-		}
+		// A subsite without its own configuration is not served, rather than served with the root site's.
+		return file_exists( "{$subsite_path}/main_config.php" ) ? $subsite_path : '';
 	}
 
 	if ( $bare_host !== $host ) {
@@ -1202,6 +1231,9 @@ function swcfpc_fallback_cache_is_expired_page( $cache_key ) {
 }
 
 
+/**
+ * @return bool
+ */
 function swcfpc_fallback_cache_is_cookie_to_exclude() {
 	global $swcfpc_config;
 
@@ -1230,9 +1262,25 @@ function swcfpc_fallback_cache_is_cookie_to_exclude() {
 		}
 	);
 
+	if ( count( $cookies ) === 0 ) {
+		return false;
+	}
+
 	foreach ( $excluded_cookies as $single_cookie ) {
-		if ( count( preg_grep( "#{$single_cookie}#", $cookies ) ) > 0 ) {
-			swcfpc_bypass_reason_header( sprintf( 'Cookie - %s', $single_cookie ) );
+		// Invalid saved expressions must bypass caching without emitting a warning.
+		set_error_handler(
+			static function (): bool {
+				return true;
+			},
+			E_WARNING
+		);
+		try {
+			$matches = preg_grep( "#{$single_cookie}#", $cookies );
+		} finally {
+			restore_error_handler();
+		}
+		if ( false === $matches || count( $matches ) > 0 ) {
+			swcfpc_bypass_reason_header( false === $matches ? 'Invalid cookie exclusion pattern' : sprintf( 'Cookie - %s', $single_cookie ) );
 
 			return true;
 		}
@@ -1244,6 +1292,13 @@ function swcfpc_fallback_cache_is_cookie_to_exclude() {
 
 function swcfpc_fallback_cache_is_url_to_exclude( $url = false ) {
 	global $swcfpc_config;
+
+	// No browser sends a fragment, and with one the URL does not end where the next rule looks.
+	if ( false !== strpos( $_SERVER['REQUEST_URI'], '#' ) ) {
+		swcfpc_bypass_reason_header( 'URL Fragment' );
+
+		return true;
+	}
 
 	if (
 		is_array( $swcfpc_config ) &&

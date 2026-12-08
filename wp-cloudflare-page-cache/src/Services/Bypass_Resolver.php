@@ -119,8 +119,15 @@ class Bypass_Resolver {
 			return true;
 		}
 
-		if ( $queried_post instanceof \WP_Post && post_password_required( $queried_post->ID ) !== false ) {
+		// Also with the password entered: that render holds the protected content.
+		if ( $queried_post instanceof \WP_Post && ( '' !== $queried_post->post_password || post_password_required( $queried_post->ID ) !== false ) ) {
 			Helpers::bypass_reason_header( 'Password Protected' );
+			return true;
+		}
+
+		// Archives and feeds show a protected post to a visitor who entered its password.
+		if ( self::has_cookie_starting_with( 'wp-postpass_' ) ) {
+			Helpers::bypass_reason_header( 'Post Password' );
 			return true;
 		}
 
@@ -212,7 +219,7 @@ class Bypass_Resolver {
 			return true;
 		}
 
-		if ( self::has_comment_author_cookie() ) {
+		if ( self::has_cookie_starting_with( 'comment_author_' ) ) {
 			Helpers::bypass_reason_header( 'Comment Author' );
 			return true;
 		}
@@ -241,17 +248,20 @@ class Bypass_Resolver {
 	}
 
 	/**
-	 * Whether the visitor has a WordPress comment author cookie.
+	 * Whether the visitor has a cookie whose name starts with the given prefix.
 	 *
-	 * WordPress personalises pages for that visitor (pre-filled comment fields, their comments
-	 * awaiting moderation), so the response must never be stored in a shared cache. This check
-	 * does not depend on the excluded cookies setting, which an admin can change.
+	 * Used for the cookies WordPress personalises pages with: a comment author's (pre-filled
+	 * comment fields, their comments awaiting moderation) and a post password's. Such a response
+	 * must never be stored in a shared cache, so this check does not depend on the excluded
+	 * cookies setting, which an admin can change.
+	 *
+	 * @param string $prefix Start of the cookie name.
 	 *
 	 * @return bool
 	 */
-	private static function has_comment_author_cookie(): bool {
+	private static function has_cookie_starting_with( string $prefix ): bool {
 		foreach ( array_keys( $_COOKIE ) as $cookie_name ) {
-			if ( strpos( (string) $cookie_name, 'comment_author_' ) === 0 ) {
+			if ( strpos( (string) $cookie_name, $prefix ) === 0 ) {
 				return true;
 			}
 		}

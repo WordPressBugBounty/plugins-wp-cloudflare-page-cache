@@ -53,10 +53,15 @@ class SDK_Integrations {
 	/**
 	 * Set the black friday data.
 	 *
-	 * @param array $configs The configuration array for the loaded products.
-	 * @return array
+	 * @param array<string, array<string, mixed>> $configs The configuration array for the loaded products.
+	 * @return array<string, array<string, mixed>>
 	 */
 	public function add_black_friday_data( $configs ) {
+		// An earlier filter may drop the default entry, or empty the list to opt out of the sale.
+		if ( empty( $configs['default'] ) ) {
+			return $configs;
+		}
+
 		$config = $configs['default'];
 
 		$message   = __( 'Advanced caching rules, unused CSS removal, Cloudflare edge caching. The performance your site needs without the complexity. Exclusively for existing SPC users.', 'wp-cloudflare-page-cache' );
@@ -151,16 +156,41 @@ class SDK_Integrations {
 		return [
 			'name'           => 'Super Page Cache',
 			'notice_cases'   => [
-				__( 'tune your caching for maximum performance', 'wp-cloudflare-page-cache' ),
-				__( 'keep your cart and checkout always fresh', 'wp-cloudflare-page-cache' ),
+				__( 'find out why a page is not cached', 'wp-cloudflare-page-cache' ),
+				__( 'purge the cache after you update a page', 'wp-cloudflare-page-cache' ),
 				__( 'warm the cache before a traffic spike', 'wp-cloudflare-page-cache' ),
 			],
 			'prompts'        => [
+				__( 'Why is my pricing page not served from cache?', 'wp-cloudflare-page-cache' ),
 				__( 'I just updated my pricing page. Purge its cache.', 'wp-cloudflare-page-cache' ),
 				__( 'Never cache my cart, checkout and account pages in Super Page Cache.', 'wp-cloudflare-page-cache' ),
 				__( 'Preload the cache for my whole site so every page is fast for the first visitor.', 'wp-cloudflare-page-cache' ),
+				__( 'Show me my cache hit rate and how much is cached.', 'wp-cloudflare-page-cache' ),
 			],
 			'ability_prefix' => 'spc',
+		];
+	}
+
+	/**
+	 * Opt in to the SDK Support Hub: the links shown in the Help form.
+	 *
+	 * @return array{is_pro: bool, links: array<int, array{icon: string, text: string, url: string}>}
+	 */
+	public function get_support_hub_metadata() {
+		return [
+			'is_pro' => defined( 'SPC_PRO_PATH' ),
+			'links'  => [
+				[
+					'icon' => 'book-alt',
+					'text' => __( 'Documentation', 'wp-cloudflare-page-cache' ),
+					'url'  => tsdk_utmify( 'https://docs.themeisle.com/super-page-cache/', 'supporthub', 'spc' ),
+				],
+				[
+					'icon' => 'groups',
+					'text' => __( 'Community Forum', 'wp-cloudflare-page-cache' ),
+					'url'  => 'https://wordpress.org/support/plugin/wp-cloudflare-page-cache/',
+				],
+			],
 		];
 	}
 

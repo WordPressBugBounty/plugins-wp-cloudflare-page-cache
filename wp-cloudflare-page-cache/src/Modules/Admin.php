@@ -46,6 +46,10 @@ class Admin implements Module_Interface {
 			$this->sdk_service->get_product_key() . '_ai_connect_metadata',
 			[ $this->sdk_service, 'get_ai_connect_metadata' ]
 		);
+		add_filter(
+			$this->sdk_service->get_product_key() . '_support_hub_metadata',
+			[ $this->sdk_service, 'get_support_hub_metadata' ]
+		);
 
 		add_action( 'init', [ Logger::class, 'download_handler' ] );
 

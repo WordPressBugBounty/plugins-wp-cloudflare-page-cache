@@ -13,13 +13,29 @@ class Fallback_Cache implements Module_Interface {
 	private const ENTRY_STATE_STALE   = 'stale';
 	private const ENTRY_STATE_EXPIRED = 'expired';
 	private const REFRESH_USER_AGENT  = 'ua-swcfpc-fc-refresh';
+	private const TTL_REGISTRY_OPTION = 'swcfpc_fc_ttl_registry';
 	private const WARMER_USER_AGENT   = 'ua-swcfpc-fc';
 	private const REFRESH_LOCK_TTL    = 30;
+
+	/**
+	 * Query parameters that the drop-in of versions up to 5.3.11 left out of a cache file's name,
+	 * and that are part of it since.
+	 */
+	private const PARAMETERS_IGNORED_UNTIL_5_3_11 = [ 'author', 'lang', 'm', 'moderation-hash', 'name', 'preview', 'preview_id', 'preview_nonce', 'replytocom', 'search', 'unapproved' ];
 
 	/**
 	 * @var array<string, mixed>|false
 	 */
 	private $fallback_cache_ttl_registry = false;
+
+	/**
+	 * Entries this request set, or removed as null, merged into the stored registry on save.
+	 *
+	 * @var array<string, mixed>
+	 */
+	private array $ttl_registry_changes = [];
+
+	private bool $ttl_registry_cleared = false;
 
 	private bool $fallback_cache = false;
 
@@ -34,8 +50,8 @@ class Fallback_Cache implements Module_Interface {
 
 		if ( $fb_enabled ) {
 			if ( ! $this->fallback_cache_init_ttl_registry() ) {
-				$this->fallback_cache_ttl_registry = [];
-				$this->fallback_cache_update_ttl_registry();
+				Helpers::initialize_option( self::TTL_REGISTRY_OPTION, maybe_serialize( [] ) );
+				$this->fallback_cache_init_ttl_registry();
 			}
 
 			if ( (int) $settings->get( Constants::SETTING_FALLBACK_CACHE_LIFESPAN, 0 ) > 0 ) {
@@ -51,7 +67,8 @@ class Fallback_Cache implements Module_Interface {
 			$this->fallback_cache_advanced_cache_enable();
 		}
 
-		if ( $fb_enabled && ! is_admin() && ! Helpers::is_login_page() && $fb_curl ) {
+		// A WP-CLI run has no page to store.
+		if ( $fb_enabled && ! is_admin() && ! Helpers::is_login_page() && $fb_curl && ! ( defined( 'WP_CLI' ) && WP_CLI ) ) {
 			if ( $this->is_refresh_request() ) {
 				ob_start( [ $this, 'capture_refresh_response_body' ] );
 			}
@@ -155,17 +172,9 @@ class Fallback_Cache implements Module_Interface {
 
 			// Stage the new drop-in and swap it in with a rename, so a failed
 			// write can never leave the site without a working drop-in. The
-			// temp name is per-process so concurrent requests cannot truncate
-			// each other's staged copy, and the byte count is verified because
-			// file_put_contents() reports a partial write (disk full) as a
-			// count, not as false.
-			// getmypid() is commonly disabled through disable_functions on hardened
-			// hosts, which would otherwise fatal here on every drop-in write.
-			$process_id = function_exists( 'getmypid' ) ? getmypid() : false;
-			if ( false === $process_id ) {
-				$process_id = uniqid( '', true );
-			}
-			$advanced_cache_temp = $advanced_cache_dest . '.' . $process_id . '.swcfpc-tmp';
+			// byte count is verified because file_put_contents() reports a
+			// partial write (disk full) as a count, not as false.
+			$advanced_cache_temp = $advanced_cache_dest . '.' . Helpers::get_temp_file_suffix() . '.swcfpc-tmp';
 
 			if ( file_put_contents( $advanced_cache_temp, $source_content ) !== strlen( $source_content ) ) {
 				@unlink( $advanced_cache_temp );
@@ -320,7 +329,7 @@ class Fallback_Cache implements Module_Interface {
 			Logger::log( 'fallback_cache::fallback_cache_add_define_cache_wp_config', 'wp-config.php is empty' );
 			return false;
 		}
-		$config_file = preg_split( '/\R/u', $config_contents );
+		$config_file = preg_split( '/\r\n|\r|\n/', $config_contents );
 
 		if ( ! $config_file ) {
 			Logger::log( 'fallback_cache::fallback_cache_add_define_cache_wp_config', 'Unable to parse wp-config file.' );
@@ -364,7 +373,7 @@ class Fallback_Cache implements Module_Interface {
 				1
 			);
 		} else {
-			$new_config_contents = preg_replace( '/^\s*define\(\s*\'WP_CACHE\'\s*,\s*([^\s\)]*)\s*\).+/m', $constant, $config_contents );
+			$new_config_contents = preg_replace( '/(*ANYCRLF)^\s*define\(\s*\'WP_CACHE\'\s*,\s*([^\s\)]*)\s*\).+/m', $constant, $config_contents );
 		}
 
 		if ( $new_config_contents === null ) {
@@ -595,9 +604,12 @@ class Fallback_Cache implements Module_Interface {
 
 
 	/**
+	 * @param string   $url          URL.
+	 * @param string[] $also_ignored Parameters to remove besides the ignored ones.
+	 *
 	 * @return string
 	 */
-	public function fallback_cache_remove_url_parameters( string $url ) {
+	public function fallback_cache_remove_url_parameters( string $url, array $also_ignored = [] ) {
 		$url_parsed       = parse_url( $url );
 		$url_query_params = [];
 
@@ -615,7 +627,7 @@ class Fallback_Cache implements Module_Interface {
 
 				parse_str( $url_parsed['query'], $url_query_params );
 
-				$ignored_query_params = Helpers::get_ignored_query_params();
+				$ignored_query_params = array_merge( Helpers::get_ignored_query_params(), $also_ignored );
 
 				foreach ( $ignored_query_params as $ignored_query_param ) {
 
@@ -646,14 +658,26 @@ class Fallback_Cache implements Module_Interface {
 	 * @return string|false
 	 */
 	public function fallback_cache_get_current_page_cache_key( ?string $url = null ) {
-		$replacements = [ '://', '/', '?', '#', '&', '.', ',', '@', '-', '\'', '"', '%', ' ', '\\', '=' ];
+		$normalized = $this->get_normalized_cache_url( $url );
 
+		return null === $normalized ? false : $this->get_cache_file_name( ...$normalized );
+	}
+
+	/**
+	 * Get what a cache file is named after: the URL without the ignored parameters, with the site
+	 * root replaced by the host name.
+	 *
+	 * @param string|null $url URL, or null for the current request.
+	 *
+	 * @return array{string, bool}|null The normalized URL and whether it is the site root, or null for a URL that cannot be parsed.
+	 */
+	private function get_normalized_cache_url( ?string $url ): ?array {
 		if ( ! is_null( $url ) ) {
 
 			$parts = parse_url( $url );
 
 			if ( ! $parts ) {
-				return false;
+				return null;
 			}
 
 			// Rebuilt as a request URI so a URL and its request get the same key.
@@ -663,6 +687,8 @@ class Fallback_Cache implements Module_Interface {
 			$current_uri = $_SERVER['REQUEST_URI'];
 			$host        = $_SERVER['HTTP_HOST'];
 		}
+
+		$is_site_root = '' === trim( explode( '?', $current_uri, 2 )[0], '/' );
 
 		if ( $current_uri == '/' ) {
 			$current_uri = $host;
@@ -674,13 +700,85 @@ class Fallback_Cache implements Module_Interface {
 			$current_uri = $host . $current_uri;
 		}
 
-		$cache_key = str_replace( $replacements, '_', $this->fallback_cache_remove_url_parameters( $current_uri ) );
-		$cache_key = trim( $cache_key, '_' );
-		$cache_key = sha1( $cache_key );
-
-		return $cache_key . '.html';
+		return [ $this->fallback_cache_remove_url_parameters( $current_uri ), $is_site_root ];
 	}
 
+	/**
+	 * Name the cache file of a URL the way versions up to 5.3.11 did, as their drop-in still does.
+	 *
+	 * @param string $normalized_url URL without the ignored parameters.
+	 */
+	private function get_legacy_cache_file_name( string $normalized_url ): string {
+		$normalized_url = $this->fallback_cache_remove_url_parameters( $normalized_url, self::PARAMETERS_IGNORED_UNTIL_5_3_11 );
+		$replacements   = [ '://', '/', '?', '#', '&', '.', ',', '@', '-', '\'', '"', '%', ' ', '\\', '=' ];
+
+		return sha1( trim( str_replace( $replacements, '_', $normalized_url ), '_' ) ) . '.html';
+	}
+
+	/**
+	 * Whether the drop-in in place is one of an earlier version, which names cache files the earlier
+	 * way. It stays in place when its file cannot be replaced, and goes on storing and serving pages.
+	 *
+	 * Read from the file: WP-CLI does not load the drop-in, so its functions say nothing there.
+	 *
+	 * @return bool
+	 */
+	private function is_legacy_drop_in_in_place(): bool {
+		$drop_in = WP_CONTENT_DIR . '/advanced-cache.php';
+		$code    = is_readable( $drop_in ) ? (string) file_get_contents( $drop_in ) : '';
+
+		return false !== strpos( $code, 'SWCFPC_ADVANCED_CACHE' ) && false === strpos( $code, 'swcfpc_fallback_cache_get_file_name' );
+	}
+
+	/**
+	 * Name the cache file of a URL. The drop-in names it the same way.
+	 *
+	 * The URL is hashed as it is, so two URLs do not share a file. Only the slashes around the path
+	 * are left out (/page and /page/ are one page). A URL with a query string is named after the
+	 * start of its page's name and the start of the query string's hash, so the entries of a page
+	 * can be found from its name. Every name is 45 characters, the length the tag purge batches and
+	 * the stored registries are sized for.
+	 *
+	 * @param string $normalized_url URL without the ignored parameters.
+	 * @param bool   $is_site_root   Whether it is the site root, which is filed under the host name.
+	 *
+	 * @return string
+	 */
+	private function get_cache_file_name( string $normalized_url, bool $is_site_root ): string {
+		$parts = explode( '?', $normalized_url, 2 );
+		$path  = trim( $parts[0], '/' );
+
+		// The leading slash keeps a path apart from the host name of the site root.
+		$name = sha1( $is_site_root ? $path : "/{$path}" );
+
+		if ( isset( $parts[1] ) ) {
+			$name = substr( $name, 0, 20 ) . '-' . substr( sha1( $parts[1] ), 0, 19 );
+		}
+
+		return "{$name}.html";
+	}
+
+	/**
+	 * The cache files of URLs with a query string, by the 20 characters their name shares with the
+	 * name of the same URL without it, see {@see self::get_cache_file_name()}.
+	 *
+	 * Read once per purge: a search per purged URL goes through the whole directory each time.
+	 *
+	 * @param string $cache_path Fallback cache directory.
+	 *
+	 * @return array<string, string[]>
+	 */
+	private function get_query_variant_files( string $cache_path ): array {
+		$variants = [];
+
+		foreach ( Helpers::read_directory( $cache_path ) as $name ) {
+			if ( 45 === strlen( $name ) && '-' === $name[20] && '.html' === substr( $name, -5 ) ) {
+				$variants[ substr( $name, 0, 20 ) ][] = $name;
+			}
+		}
+
+		return $variants;
+	}
 
 	/**
 	 * @return string
@@ -706,7 +804,7 @@ class Fallback_Cache implements Module_Interface {
 	 */
 	public function fallback_cache_init_ttl_registry() {
 
-		$this->fallback_cache_ttl_registry = get_option( 'swcfpc_fc_ttl_registry', false );
+		$this->fallback_cache_ttl_registry = get_option( self::TTL_REGISTRY_OPTION, false );
 
 		if ( ! $this->fallback_cache_ttl_registry ) {
 			return false;
@@ -716,10 +814,50 @@ class Fallback_Cache implements Module_Interface {
 	}
 
 	/**
+	 * Save this request's registry changes over the stored registry, so overlapping requests keep each other's entries.
+	 *
 	 * @return void
 	 */
 	public function fallback_cache_update_ttl_registry() {
-		update_option( 'swcfpc_fc_ttl_registry', $this->fallback_cache_ttl_registry );
+		if ( [] === $this->ttl_registry_changes && ! $this->ttl_registry_cleared ) {
+			return;
+		}
+
+		$registry = [];
+
+		Helpers::with_option_lock(
+			self::TTL_REGISTRY_OPTION,
+			serialize( [] ),
+			function () use ( &$registry ): bool {
+				Helpers::refresh_option_cache( self::TTL_REGISTRY_OPTION );
+
+				$registry = $this->ttl_registry_cleared ? [] : get_option( self::TTL_REGISTRY_OPTION, [] );
+				$registry = is_array( $registry ) ? $registry : [];
+
+				foreach ( $this->ttl_registry_changes as $cache_key => $metadata ) {
+					if ( null === $metadata ) {
+						unset( $registry[ $cache_key ] );
+						continue;
+					}
+
+					$registry[ $cache_key ] = $metadata;
+				}
+
+				return update_option( self::TTL_REGISTRY_OPTION, $registry );
+			}
+		);
+
+		$this->fallback_cache_ttl_registry = $registry;
+		$this->ttl_registry_changes        = [];
+		$this->ttl_registry_cleared        = false;
+	}
+
+	private function forget_single_ttl( string $cache_key ): void {
+		if ( is_array( $this->fallback_cache_ttl_registry ) ) {
+			unset( $this->fallback_cache_ttl_registry[ $cache_key ] );
+		}
+
+		$this->ttl_registry_changes[ $cache_key ] = null;
 	}
 
 	/**
@@ -732,11 +870,10 @@ class Fallback_Cache implements Module_Interface {
 			$this->fallback_cache_ttl_registry = [];
 		}
 
-		if ( is_array( $value ) ) {
-			$this->fallback_cache_ttl_registry[ trim( $name ) ] = $value;
-		} else {
-			$this->fallback_cache_ttl_registry[ trim( $name ) ] = (int) $value;
-		}
+		$value = is_array( $value ) ? $value : (int) $value;
+
+		$this->fallback_cache_ttl_registry[ trim( $name ) ] = $value;
+		$this->ttl_registry_changes[ trim( $name ) ]        = $value;
 	}
 
 	/**
@@ -780,7 +917,7 @@ class Fallback_Cache implements Module_Interface {
 
 					@unlink( "{$cache_path}{$cache_key}.headers.json" );
 					$this->release_refresh_lock( $cache_key, $cache_path );
-					unset( $this->fallback_cache_ttl_registry[ $cache_key ] );
+					$this->forget_single_ttl( $cache_key );
 
 					do_action( 'swcfpc_fallback_cache_expired_url', $cache_key );
 				}
@@ -798,16 +935,18 @@ class Fallback_Cache implements Module_Interface {
 
 		$cache_path = $this->fallback_cache_init_directory();
 
-		$files = glob( $cache_path . '/*' );
+		// Listed in full first, since files are removed while going through them. Hidden files stay.
+		foreach ( iterator_to_array( Helpers::read_directory( $cache_path ), false ) as $name ) {
+			$file = $cache_path . $name;
 
-		foreach ( $files as $file ) {
-
-			if ( is_file( $file ) ) {
+			if ( '.' !== $name[0] && is_file( $file ) ) {
 				@unlink( $file );
 			}
 		}
 
 		$this->fallback_cache_ttl_registry = [];
+		$this->ttl_registry_changes        = [];
+		$this->ttl_registry_cleared        = true;
 		$this->fallback_cache_update_ttl_registry();
 		do_action( 'swcfpc_fallback_cache_purged_all' );
 	}
@@ -822,34 +961,43 @@ class Fallback_Cache implements Module_Interface {
 		$cache_path = $this->fallback_cache_init_directory();
 
 		if ( is_array( $urls ) ) {
+			$variant_files       = $this->get_query_variant_files( $cache_path );
+			$purges_legacy_names = $this->is_legacy_drop_in_in_place();
 
 			foreach ( $urls as $single_url ) {
 
-				$cache_key = $this->fallback_cache_get_current_page_cache_key( $single_url );
+				$normalized = $this->get_normalized_cache_url( $single_url );
 
-				if ( false === $cache_key ) {
+				if ( null === $normalized ) {
 					continue;
 				}
 
-				$headers_file = "{$cache_path}{$cache_key}.headers.json";
-				$lock_file    = $this->get_refresh_lock_path( $cache_key, $cache_path );
+				$url_cache_key = $this->get_cache_file_name( ...$normalized );
 
-				if ( file_exists( $cache_path . $cache_key ) ) {
-					@unlink( $cache_path . $cache_key );
-				}
+				// A URL with a query string has no variants of its own.
+				$own_variants = false === strpos( $url_cache_key, '-' ) ? ( $variant_files[ substr( $url_cache_key, 0, 20 ) ] ?? [] ) : [];
 
-				if ( is_array( $this->fallback_cache_ttl_registry ) ) {
-					unset( $this->fallback_cache_ttl_registry[ $cache_key ] );
-				}
+				$legacy_names = $purges_legacy_names ? [ $this->get_legacy_cache_file_name( $normalized[0] ) ] : [];
 
-				if ( file_exists( $headers_file ) ) {
-					@unlink( $headers_file );
-				}
+				foreach ( array_merge( [ $url_cache_key ], $own_variants, $legacy_names ) as $cache_key ) {
+					$headers_file = "{$cache_path}{$cache_key}.headers.json";
+					$lock_file    = $this->get_refresh_lock_path( $cache_key, $cache_path );
 
-				if ( file_exists( $lock_file ) ) {
-					@unlink( $lock_file );
+					if ( file_exists( $cache_path . $cache_key ) ) {
+						@unlink( $cache_path . $cache_key );
+					}
+
+					$this->forget_single_ttl( $cache_key );
+
+					if ( file_exists( $headers_file ) ) {
+						@unlink( $headers_file );
+					}
+
+					if ( file_exists( $lock_file ) ) {
+						@unlink( $lock_file );
+					}
+					do_action( 'swcfpc_fallback_cache_purged_url', $cache_key );
 				}
-				do_action( 'swcfpc_fallback_cache_purged_url', $cache_key );
 			}
 
 			$this->fallback_cache_update_ttl_registry();
@@ -870,6 +1018,12 @@ class Fallback_Cache implements Module_Interface {
 			return false;
 		}
 
+		if ( $this->is_request_with_fragment() ) {
+			Helpers::bypass_reason_header( 'URL Fragment' );
+
+			return false;
+		}
+
 		if ( $this->should_prevent_cache_because_of_trailingslash() ) {
 			Helpers::bypass_reason_header( 'Not a slashed URL' );
 
@@ -880,6 +1034,12 @@ class Fallback_Cache implements Module_Interface {
 		if ( isset( $_GET['rest_route'] ) ) {
 			Helpers::bypass_reason_header( 'API Request' );
 
+			return false;
+		}
+
+		// The drop-in leaves these to WordPress, which can answer them with a fragment instead of the page.
+		// No bypass reason: the AJAX bypass setting decides the edge caching of the response.
+		if ( 'XMLHttpRequest' === ( $_SERVER['HTTP_X_REQUESTED_WITH'] ?? '' ) ) {
 			return false;
 		}
 
@@ -1047,6 +1207,34 @@ class Fallback_Cache implements Module_Interface {
 
 	private function is_cache_warmer_request(): bool {
 		return isset( $_SERVER['HTTP_USER_AGENT'] ) && 0 === strcasecmp( (string) $_SERVER['HTTP_USER_AGENT'], self::WARMER_USER_AGENT );
+	}
+
+	/**
+	 * Whether the cURL mode stores the kind of page this request renders.
+	 *
+	 * These are the request checks of swcfpc_is_this_page_cachable() in the advanced-cache.php drop-in,
+	 * which cURL mode does not load, with the API check of the cURL writer. Every render qualifies, not
+	 * only the cURL fetch: the fetch can get a copy that Cloudflare cached from a visitor's request.
+	 *
+	 * @return bool
+	 */
+	public static function is_curl_mode_cacheable_request(): bool {
+		$settings = Settings_Store::get_instance();
+
+		if ( ! $settings->is_cache_enabled() || ! $settings->get( Constants::SETTING_ENABLE_FALLBACK_CACHE ) || ! $settings->get( Constants::SETTING_FALLBACK_CACHE_CURL ) ) {
+			return false;
+		}
+
+		return isset( $_SERVER['REQUEST_METHOD'] ) && 0 === strcasecmp( (string) $_SERVER['REQUEST_METHOD'], 'GET' )
+			&& ! is_admin()
+			&& ! Helpers::is_login_page()
+			&& ! wp_doing_ajax()
+			&& ! wp_doing_cron()
+			&& ! ( defined( 'WP_CLI' ) && WP_CLI )
+			&& ! isset( $_GET[ SWCFPC_CACHE_BUSTER ] )
+			&& ! isset( $_GET['rest_route'] )
+			&& 'XMLHttpRequest' !== ( $_SERVER['HTTP_X_REQUESTED_WITH'] ?? '' )
+			&& ! Helpers::is_api_request();
 	}
 
 	private function trigger_async_refresh( string $cache_key, string $cache_path ): void {
@@ -1323,9 +1511,25 @@ class Fallback_Cache implements Module_Interface {
 			}
 		);
 
+		if ( count( $cookies ) === 0 ) {
+			return false;
+		}
+
 		foreach ( $excluded_cookies as $single_cookie ) {
-			if ( count( preg_grep( "#{$single_cookie}#", $cookies ) ) > 0 ) {
-				Helpers::bypass_reason_header( sprintf( 'Cookie - %s', $single_cookie ) );
+			// Invalid saved expressions must bypass caching without emitting a warning.
+			set_error_handler(
+				static function (): bool {
+					return true;
+				},
+				E_WARNING
+			);
+			try {
+				$matches = preg_grep( "#{$single_cookie}#", $cookies );
+			} finally {
+				restore_error_handler();
+			}
+			if ( false === $matches || count( $matches ) > 0 ) {
+				Helpers::bypass_reason_header( false === $matches ? 'Invalid cookie exclusion pattern' : sprintf( 'Cookie - %s', $single_cookie ) );
 
 				return true;
 			}
@@ -1340,7 +1544,7 @@ class Fallback_Cache implements Module_Interface {
 	 * @return bool
 	 */
 	public function fallback_cache_is_url_to_exclude( $url = false ) {
-		if ( $this->should_prevent_cache_because_of_trailingslash() ) {
+		if ( $this->is_request_with_fragment() || $this->should_prevent_cache_because_of_trailingslash() ) {
 			return true;
 		}
 
@@ -1367,6 +1571,16 @@ class Fallback_Cache implements Module_Interface {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Whether the request URI holds a fragment. No browser sends one, and with one the URI does not
+	 * end where the trailing slash rule looks, so such a request is never stored or served.
+	 *
+	 * @return bool
+	 */
+	private function is_request_with_fragment(): bool {
+		return false !== strpos( (string) ( $_SERVER['REQUEST_URI'] ?? '' ), '#' );
 	}
 
 	/**

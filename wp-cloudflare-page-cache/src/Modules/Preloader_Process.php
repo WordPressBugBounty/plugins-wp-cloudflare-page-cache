@@ -145,32 +145,13 @@ class Preloader_Process implements Module_Interface {
 			return false;
 		}
 
-		if ( self::get_non_default_port( $url ) !== self::get_non_default_port( home_url() ) ) {
+		if ( Helpers::get_non_default_port( $url ) !== Helpers::get_non_default_port( home_url() ) ) {
 			return false;
 		}
 
 		$path = rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) );
 
 		return preg_match( '#/(?:' . implode( '|', self::NON_WEB_SCHEMES ) . '):#i', $path ) !== 1;
-	}
-
-	/**
-	 * Get the explicit port of a URL, ignoring the default port of its scheme.
-	 *
-	 * @param string $url URL.
-	 *
-	 * @return int|null The port, or null when it is missing or the default port of the scheme.
-	 */
-	private static function get_non_default_port( string $url ): ?int {
-		$port = wp_parse_url( $url, PHP_URL_PORT );
-
-		if ( ! is_int( $port ) ) {
-			return null;
-		}
-
-		$default_port = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ) === 'https' ? 443 : 80;
-
-		return $port === $default_port ? null : $port;
 	}
 
 	/**

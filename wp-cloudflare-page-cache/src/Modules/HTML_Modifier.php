@@ -188,26 +188,102 @@ class HTML_Modifier implements Module_Interface {
 	 * @return void
 	 */
 	public function handle_lazy_load( $parser ) {
-		$tag       = $parser->get_tag();
-		$to_skip   = max( (int) Settings_Store::get_instance()->get( Constants::SETTING_LAZY_LOAD_SKIP_IMAGES, 2 ), 0 );
-		$behaviour = Settings_Store::get_instance()->get( Constants::SETTING_LAZY_LOAD_BEHAVIOUR, Frontend::LAZY_LOAD_BEHAVIOUR_ALL );
-		if ( $tag === 'IMG' && $behaviour === Frontend::LAZY_LOAD_BEHAVIOUR_FIXED && $to_skip > self::$skipped_images_lazyload ) {
-			self::$skipped_images_lazyload++;
-
+		$tag = $parser->get_tag();
+		if ( $tag === 'IMG' && $this->skip_initial_image() ) {
 			return;
 		}
 
+		if ( $this->is_deferred_elsewhere( $parser ) ) {
+			return;
+		}
+
+		$id = $parser->get_attribute( 'data-spc-id' );
+		if ( $tag === 'IMG' ) {
+			$id = $this->ensure_image_id( $parser );
+		}
+
+		if ( $this->is_excluded_from_lazy_load( $parser ) ) {
+			return;
+		}
+
+		if ( $tag === 'IMG' ) {
+			$parser = apply_filters( 'spc_html_modifier_parser_img', $parser, $id );
+
+			if ( $this->is_kept_eager( $parser ) ) {
+				return;
+			}
+		}
+
+		if ( $this->would_overwrite_data_sources( $parser ) ) {
+			return;
+		}
+
+		$parser->add_class( 'lazyload' );
+
+		$attributes_to_replace = array_filter(
+			[ 'src', 'srcset' ],
+			function ( $attribute ) use ( $parser ) {
+				return is_string( $parser->get_attribute( $attribute ) );
+			}
+		);
+
+		foreach ( $attributes_to_replace as $attribute ) {
+			$parser->set_attribute( 'data-' . $attribute, $parser->get_attribute( $attribute ) );
+			$parser->remove_attribute( $attribute );
+		}
+	}
+
+	/**
+	 * Count the image against the "skip first N images" setting; true while it is one of those images.
+	 *
+	 * @return bool
+	 */
+	private function skip_initial_image(): bool {
+		$to_skip   = max( (int) Settings_Store::get_instance()->get( Constants::SETTING_LAZY_LOAD_SKIP_IMAGES, 2 ), 0 );
+		$behaviour = Settings_Store::get_instance()->get( Constants::SETTING_LAZY_LOAD_BEHAVIOUR, Frontend::LAZY_LOAD_BEHAVIOUR_ALL );
+
+		if ( $behaviour !== Frontend::LAZY_LOAD_BEHAVIOUR_FIXED || $to_skip <= self::$skipped_images_lazyload ) {
+			return false;
+		}
+
+		self::$skipped_images_lazyload++;
+
+		return true;
+	}
+
+	/**
+	 * Return the image's ID, writing one derived from `src` when the tag has none of ours.
+	 *
+	 * @param \WP_HTML_Tag_Processor $parser The parser.
+	 *
+	 * @return int|numeric-string
+	 */
+	private function ensure_image_id( \WP_HTML_Tag_Processor $parser ) {
+		$id = $parser->get_attribute( 'data-spc-id' );
+
+		// Content can hold the attribute with any value: only an ID of the kind given here is kept.
+		if ( is_string( $id ) && (string) (int) $id === $id ) {
+			return $id;
+		}
+
+		$id = Helpers::get_url_id( $parser->get_attribute( 'src' ) );
+		$parser->set_attribute( 'data-spc-id', (string) $id );
+
+		return $id;
+	}
+
+	/**
+	 * Whether a data attribute, src, srcset or class of the tag contains a lazy load exclusion.
+	 *
+	 * @param \WP_HTML_Tag_Processor $parser The parser.
+	 *
+	 * @return bool
+	 */
+	private function is_excluded_from_lazy_load( \WP_HTML_Tag_Processor $parser ): bool {
 		$exclusions = array_merge(
 			Settings_Store::get_instance()->get( Constants::SETTING_LAZY_EXCLUDED, [] ),
 			Constants::DEFAULT_LAZY_LOAD_EXCLUSIONS
 		);
-		if ( $tag === 'IMG' && ! $parser->get_attribute( 'data-spc-id' ) ) {
-			$id = Helpers::get_url_id( $parser->get_attribute( 'src' ) );
-			$parser->set_attribute( 'data-spc-id', (string) $id );
-		} else {
-			$id = $parser->get_attribute( 'data-spc-id' );
-		}
-		$data_attributes = $parser->get_attribute_names_with_prefix( 'data-' );
 
 		$attribute_values_to_check = array_filter(
 			array_map(
@@ -215,7 +291,7 @@ class HTML_Modifier implements Module_Interface {
 					return $parser->get_attribute( $attribute );
 				},
 				array_merge(
-					$data_attributes,
+					$parser->get_attribute_names_with_prefix( 'data-' ),
 					[
 						'src',
 						'srcset',
@@ -233,30 +309,104 @@ class HTML_Modifier implements Module_Interface {
 					return strpos( $attribute_value, $exclusion ) !== false;
 				}
 			) ) {
-				return;
+				return true;
 			}
 		}
-		if ( $tag === 'IMG' ) {
-			$parser = apply_filters( 'spc_html_modifier_parser_img', $parser, $id );
+
+		return false;
+	}
+
+	/**
+	 * Whether another lazy loader already deferred the tag, leaving a placeholder for its own script to replace.
+	 *
+	 * The placeholder can be any URL, so the tag is recognised by the loader's own attribute or by a placeholder `src`.
+	 *
+	 * @param \WP_HTML_Tag_Processor $parser The parser.
+	 *
+	 * @return bool
+	 */
+	private function is_deferred_elsewhere( \WP_HTML_Tag_Processor $parser ): bool {
+		if ( $this->has_loader_attribute( $parser ) ) {
+			return true;
 		}
 
-		if ( $tag === 'IMG' && ( $parser->get_attribute( 'fetchpriority' ) === 'high' || $parser->get_attribute( 'data-spc-skip-lazyload' ) ) ) {
-			return;
+		$data_srcset = $parser->get_attribute( 'data-srcset' );
+		if ( $parser->get_attribute( 'srcset' ) === '' && is_string( $data_srcset ) && $data_srcset !== '' ) {
+			return true;
 		}
 
-		$parser->add_class( 'lazyload' );
+		$src = $parser->get_attribute( 'src' );
+		if ( ! is_string( $src ) ) {
+			return false;
+		}
 
-		$attributes_to_replace = array_filter(
-			[ 'src', 'srcset' ],
-			function ( $attribute ) use ( $parser ) {
-				return is_string( $parser->get_attribute( $attribute ) );
+		$src = strtolower( trim( $src ) );
+
+		return $src === '' || $src === 'about:blank' || strpos( $src, 'data:' ) === 0;
+	}
+
+	/**
+	 * Whether the tag carries a lazy loader's data attribute: a source under its own name (`data-lazy-src`,
+	 * `data-lazyload`) or a loader marker (`data-lazyloaded`, `data-lazy-type`).
+	 *
+	 * @param \WP_HTML_Tag_Processor $parser The parser.
+	 *
+	 * @return bool
+	 */
+	private function has_loader_attribute( \WP_HTML_Tag_Processor $parser ): bool {
+		foreach ( $parser->get_attribute_names_with_prefix( 'data-' ) ?? [] as $name ) {
+			if ( $this->is_loader_attribute_name( $name ) && $parser->get_attribute( $name ) !== '' ) {
+				return true;
 			}
-		);
-
-		foreach ( $attributes_to_replace as $attribute ) {
-			$parser->set_attribute( 'data-' . $attribute, $parser->get_attribute( $attribute ) );
-			$parser->remove_attribute( $attribute );
 		}
+
+		return false;
+	}
+
+	/**
+	 * Whether a data attribute name belongs to a lazy loader.
+	 *
+	 * Only names containing `lazy` count: other source names (`data-zoom-src`, `data-full-src`, `data-src`) also sit on
+	 * real images. Opt-out markers (`data-no-lazy`, `data-skip-lazy`) sit on real images too, and SPC's own attributes are ours.
+	 *
+	 * @param string $name Lowercase attribute name.
+	 *
+	 * @return bool
+	 */
+	private function is_loader_attribute_name( string $name ): bool {
+		return strpos( $name, 'lazy' ) !== false && strpos( $name, 'data-spc-' ) !== 0 && ! preg_match( '/(no|skip)-lazy/', $name );
+	}
+
+	/**
+	 * Whether the image must load eagerly: high fetch priority, or marked by the Pro viewport profile.
+	 *
+	 * @param \WP_HTML_Tag_Processor $parser The parser.
+	 *
+	 * @return bool
+	 */
+	private function is_kept_eager( \WP_HTML_Tag_Processor $parser ): bool {
+		return $parser->get_attribute( 'fetchpriority' ) === 'high' || (bool) $parser->get_attribute( 'data-spc-skip-lazyload' );
+	}
+
+	/**
+	 * Whether moving `src`/`srcset` into data attributes would overwrite a different value stored there,
+	 * such as the full-size image WooCommerce zoom reads from `data-src`.
+	 *
+	 * @param \WP_HTML_Tag_Processor $parser The parser.
+	 *
+	 * @return bool
+	 */
+	private function would_overwrite_data_sources( \WP_HTML_Tag_Processor $parser ): bool {
+		foreach ( [ 'src', 'srcset' ] as $attribute ) {
+			$value  = $parser->get_attribute( $attribute );
+			$stored = $parser->get_attribute( 'data-' . $attribute );
+
+			if ( is_string( $value ) && is_string( $stored ) && $stored !== '' && $stored !== $value ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

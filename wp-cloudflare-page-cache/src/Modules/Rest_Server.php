@@ -552,7 +552,13 @@ class Rest_Server implements Module_Interface {
 			);
 			$sanitized_lcp_data['type']   = empty( $sanitized_lcp_data['imageId'] ) ? 'bg' : 'img';
 		}
-		$profile      = new \SPC_Pro\Modules\PageProfiler\Profile();
+		$profile = new \SPC_Pro\Modules\PageProfiler\Profile();
+
+		// Every visitor of a page without a complete profile gets what this request needs, for a day: the first profile of a device is kept.
+		if ( $profile->exists( $url, (int) $device_type ) ) {
+			return $this->message_response( 'Above fold data already stored' );
+		}
+
 		$critical_css = $this->sanitize_critical_css_payload( $critical_css );
 		if ( is_wp_error( $critical_css ) ) {
 			if ( 'critical_css_too_large' !== $critical_css->get_error_code() ) {
@@ -563,14 +569,7 @@ class Rest_Server implements Module_Interface {
 		$profile->store( $url, $device_type, $above_fold_images, $sanitized_selectors, $sanitized_lcp_data, $critical_css );
 		if ( $profile->exists_all( $url ) ) {
 			$page_url = base64_decode( $page_url );
-			add_filter(
-				'spc_page_profiler_dont_delete_url',
-				function ( $dont_delete, $key ) use ( $url ) {
-					return $url === \SPC_Pro\Modules\PageProfiler\Profile::generate_id( $key );
-				},
-				10,
-				2
-			);
+			$profile->keep_on_next_purge( $url );
 			Cache_Controller::purge_urls( [ ( $page_url ) ] );
 		}
 		if ( ! empty( $critical_css['too_large'] ) ) {
@@ -787,6 +786,14 @@ class Rest_Server implements Module_Interface {
 			);
 		}
 
+		/**
+		 * Fires after the whole cache of one layer is purged outside the cache controller, which
+		 * fires `swcfpc_purge_all` for its own purges.
+		 *
+		 * @param string $layer The purged cache layer: `cloudflare` or `varnish`.
+		 */
+		do_action( 'swcfpc_cache_layer_purged_all', 'varnish' );
+
 		return $this->message_response( __( 'Cache purge started. This may take a moment to complete.', 'wp-cloudflare-page-cache' ) );
 	}
 
@@ -944,12 +951,7 @@ class Rest_Server implements Module_Interface {
 		Htaccess_Writer::reset();
 
 		// Unschedule purge cache cron
-		$timestamp = wp_next_scheduled( 'swcfpc_cache_purge_cron' );
-
-		if ( $timestamp !== false ) {
-			wp_unschedule_event( $timestamp, 'swcfpc_cache_purge_cron' );
-			wp_clear_scheduled_hook( 'swcfpc_cache_purge_cron' );
-		}
+		\SPC\Utils\Helpers::clear_scheduled_hook( 'swcfpc_cache_purge_cron' );
 
 		// Reset log
 		Logger::reset();
@@ -1602,8 +1604,6 @@ class Rest_Server implements Module_Interface {
 		if ( ! $status ) {
 			return $this->message_response( __( 'Failed to repair the Cloudflare rule.', 'wp-cloudflare-page-cache' ), 400 );
 		}
-
-		delete_option( Constants::KEY_RULE_UPDATE_FAILED );
 
 		return $this->message_response( __( 'Cloudflare rule repaired successfully.', 'wp-cloudflare-page-cache' ) );
 	}
